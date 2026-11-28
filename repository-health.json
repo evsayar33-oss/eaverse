@@ -1,50 +1,22 @@
 {
   "repository": "evsayar33-oss/eaverse",
-  "observed_at": "2026-11-27T16:40:46.654151+00:00",
+  "observed_at": "2026-11-28T15:32:35.880647+00:00",
   "metrics": {
-    "repository_bytes": 978944,
+    "repository_bytes": 1018880,
     "cache_bytes": 0,
-    "artifact_bytes": 30243317,
-    "artifact_count": 143,
-    "release_count": 40,
-    "release_asset_bytes": 204464364,
-    "checkpoint_compressed_bytes": 36904787,
-    "checkpoint_uncompressed_bytes": 224628736
+    "artifact_bytes": 30701248,
+    "artifact_count": 141,
+    "release_count": 44,
+    "release_asset_bytes": 262906339,
+    "checkpoint_compressed_bytes": 41925668,
+    "checkpoint_uncompressed_bytes": 252145664
   },
   "alerts": [
-    "checkpoint_uncompressed_bytes: warning budget projected in 4.0 days (linear estimate)"
+    "checkpoint_uncompressed_bytes: warning budget projected in 12.2 days (linear estimate)"
   ],
   "errors": [],
   "repaired": [],
   "archives": [
-    {
-      "id": 14704928948,
-      "tag": "evidence-archive-29409857"
-    },
-    {
-      "id": 14705411637,
-      "tag": "evidence-archive-29410823"
-    },
-    {
-      "id": 14705607901,
-      "tag": "evidence-archive-29411215"
-    },
-    {
-      "id": 14706430456,
-      "tag": "evidence-archive-29412860"
-    },
-    {
-      "id": 14706940115,
-      "tag": "evidence-archive-29413880"
-    },
-    {
-      "id": 14706912443,
-      "tag": "evidence-archive-29413824"
-    },
-    {
-      "id": 14706743352,
-      "tag": "evidence-archive-29413486"
-    },
     {
       "id": 14715301314,
       "tag": "evidence-archive-29430602"
@@ -168,10 +140,26 @@
     {
       "id": 15203758000,
       "tag": "evidence-archive-30407516"
+    },
+    {
+      "id": 15235296352,
+      "tag": "evidence-archive-30470592"
+    },
+    {
+      "id": 15247483071,
+      "tag": "evidence-archive-30494966"
+    },
+    {
+      "id": 15253297024,
+      "tag": "evidence-archive-30506594"
+    },
+    {
+      "id": 15265547431,
+      "tag": "evidence-archive-30531094"
     }
   ],
   "billing_quota": "unknown: account billing permission required",
-  "archive_candidates": 13,
+  "archive_candidates": 4,
   "archive_pending": 0,
   "workflow_states": {
     ".github/workflows/causal_discovery.yml": "active",
