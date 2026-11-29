@@ -10,10 +10,16 @@ import time
 from datetime import timedelta
 from itertools import zip_longest
 
-from . import combination_debt as debt, combination_research as cr, coverage, data, research
+from . import combination_debt as debt, combination_research as cr, coverage, data, research, checkpoint
 
 SECONDS = 180
-MAX_SLOTS = 2048
+# Preserve the existing baseline. Use otherwise-idle reserved time only
+# while the durable checkpoint still has headroom for extra evidence.
+BASE_SLOTS = 2048
+MAX_SLOTS = 8192
+EXTRA_BYTES = 16 * 1024 * 1024  # one existing archive batch of additional payload
+CHECKPOINT_HEADROOM = checkpoint.LIMIT * 2 // 3
+STORAGE_CHECK_EVERY = 32
 REVISIT_EVERY = 4
 STATE = """CREATE TABLE IF NOT EXISTS combination_focus_state(
  version TEXT PRIMARY KEY,asset TEXT,mode TEXT,assignments INTEGER NOT NULL)"""
@@ -115,8 +121,20 @@ def retry_available(db,asset,frame,lane,token):
     return not row or int(row[0])<int(row[1]) or row[2]!=token
 
 
+def storage_bytes(db):
+    """Allocated and live SQLite pages, including uncommitted research rows."""
+    page_size=db.execute("PRAGMA page_size").fetchone()[0]
+    pages=db.execute("PRAGMA page_count").fetchone()[0]
+    free=db.execute("PRAGMA freelist_count").fetchone()[0]
+    return pages*page_size,(pages-free)*page_size
+
+
 def batch(db,asset,market,bars,dates,cutoffs,*,deadline,max_slots=MAX_SLOTS,event_enabled=True,mode="foundation"):
+    started=time.monotonic()
     initialize(db)
+    starting_storage=storage_bytes(db)
+    extension_storage=None
+    stop_reason="slot_budget"
     frames={"1d":bars,"1w":coverage.weekly(bars)}
     usable={f:b for f,b in frames.items() if len(b)>=cr.MIN_BARS+5}
     tokens={}
@@ -130,11 +148,20 @@ def batch(db,asset,market,bars,dates,cutoffs,*,deadline,max_slots=MAX_SLOTS,even
     ev=cr.cursor(db,asset,"1d","focus_extension_visit")
     stats={"asset":asset,"mode":mode,"slots":0,"evaluated":0,"covered_existing":0,
            "blocked":0,"lanes":{},"unavailable_frames":{f:len(b) for f,b in frames.items() if f not in usable}}
-    for _ in range(max_slots):
+    for slot in range(max_slots):
         if time.monotonic()>=deadline:
+            stop_reason="time_budget"
             break
+        if slot>=BASE_SLOTS and (slot-BASE_SLOTS)%STORAGE_CHECK_EVERY==0:
+            allocated,used=storage_bytes(db)
+            if extension_storage is None:
+                extension_storage=used
+            if allocated>=CHECKPOINT_HEADROOM or used-extension_storage>=EXTRA_BYTES:
+                stop_reason="storage_headroom"
+                break
         unvisited=[(f,l) for f,l in core if cr.cursor(db,asset,f,l)<cr.total(f,l)]
         if mode=="foundation" and not unvisited:
+            stop_reason="foundation_or_available_data_exhausted"
             break
         singles=[(f,l) for f,l in unvisited if l in ("single","event_single")]
         preferred=singles or unvisited
@@ -160,6 +187,7 @@ def batch(db,asset,market,bars,dates,cutoffs,*,deadline,max_slots=MAX_SLOTS,even
                 frame,lane=preferred[cv%len(preferred)]
                 cv+=1
             else:
+                stop_reason="available_lanes_exhausted"
                 break
         else:
             frame,lane=preferred[cv%len(preferred)]
@@ -172,6 +200,7 @@ def batch(db,asset,market,bars,dates,cutoffs,*,deadline,max_slots=MAX_SLOTS,even
             db.execute("ROLLBACK TO focus_slot")
             db.execute("RELEASE focus_slot")
             stats.update(status="error",error=f"{type(exc).__name__}: {exc}"[:300])
+            stop_reason="evaluation_error"
             break
         db.execute("RELEASE focus_slot")
         # Advance the scheduling counters only when the durable trial/debt did.
@@ -186,6 +215,13 @@ def batch(db,asset,market,bars,dates,cutoffs,*,deadline,max_slots=MAX_SLOTS,even
         group["slots"]+=1
         group["evaluated"]+=int(status=="evaluated")
         group["blocked"]+=int(status.startswith("blocked_"))
+    ending_storage=storage_bytes(db)
+    stats.update(stop_reason=stop_reason,elapsed_seconds=round(time.monotonic()-started,3),
+                 baseline_slot_budget=BASE_SLOTS,slot_budget=max_slots,
+                 extension_slots=max(0,stats["slots"]-BASE_SLOTS),
+                 storage_growth_bytes=max(0,ending_storage[1]-starting_storage[1]),
+                 extension_growth_bytes=max(0,ending_storage[1]-extension_storage)
+                     if extension_storage is not None else 0)
     stamp=progress(db,asset)
     stats["foundation"]=stamp
     stats["foundation_total"]=totals(stamp)

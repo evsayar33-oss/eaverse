@@ -514,6 +514,14 @@ def render_panel(payload):
             if focus:
                 last = research.get("combination_focus_slice",{})
                 st.info(f"Odak varlık: {focus.get('active_asset') or last.get('asset') or 'Sıradaki seçim bekleniyor'}")
+                if "stop_reason" in last:
+                    stops={"slot_budget":"Slot bütçesi","time_budget":"Ayrılmış süre",
+                           "storage_headroom":"Depolama koruması","foundation_or_available_data_exhausted":"Uygulanabilir temel tasarımlar tarandı",
+                           "available_lanes_exhausted":"Uygulanabilir kuyruklar tarandı","evaluation_error":"Değerlendirme hatası"}
+                    st.caption(f"Son odak turu: {last['slots']:,}/{last['slot_budget']:,} slot · "
+                               f"{last['extension_slots']:,} ek slot · {last['elapsed_seconds']:.1f} saniye · "
+                               f"Durma nedeni: {stops.get(last['stop_reason'],last['stop_reason'])}. "
+                               "Slotlar yeni deneme, mevcut kimlik kontrolü veya veri borcu içerebilir.")
                 stamp = last.get("foundation_total",{})
                 if stamp:
                     fc = st.columns(3)

@@ -752,6 +752,9 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
             general_deadline=deadline
     if focus_asset and not focus_done:
         execute_focus()
+    # Measure the bounded screening/focus phase separately from the
+    # independent PAPER/forward/archive recovery lanes below.
+    screen_seconds=time.monotonic()-started
     with db:
         report["cross_asset_research"] = cross_asset_research.run(db, aligned_panel)
     report["history_summary"]={}
@@ -865,7 +868,7 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
             db, now.isoformat(), time.monotonic()-started, market_reports,
             report.get("deferred_for_runtime", 0),
             sum(x.get("new_trials", 0) + x.get("events", {}).get("new_trials", 0)
-                for x in report["assets"].values()), capacity)
+                for x in report["assets"].values()), capacity,screen_seconds=screen_seconds)
     return report
 
 

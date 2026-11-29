@@ -95,3 +95,40 @@ class FocusTests(unittest.TestCase):
             focus.release(db,next_asset,"foundation_evaluated",self.today,1)
             db.execute("UPDATE combination_focus_state SET assignments=4 WHERE version=?",(cr.VERSION,))
             self.assertEqual(focus.select(db,self.catalogs,self.today+timedelta(days=1)),(next_asset,"continuation"))
+
+    def test_focus_uses_idle_reserved_time_beyond_baseline_and_keeps_identity(self):
+        with engine.connect(":memory:") as db, patch.object(focus,"BASE_SLOTS",4), \
+                patch.object(cr,"evaluate",return_value=("evaluated","id")):
+            asset,mode=focus.select(db,self.catalogs,self.today)
+            result=focus.batch(db,asset,data.MARKETS[0],self.bars,{}, {},
+                               deadline=time.monotonic()+10,max_slots=12)
+            self.assertEqual(result["slots"],12)
+            self.assertEqual(result["extension_slots"],8)
+            self.assertEqual(result["stop_reason"],"slot_budget")
+            self.assertGreater(result["foundation_total"]["visited"],4)
+            before=result["foundation_total"]["visited"]
+            result=focus.batch(db,asset,data.MARKETS[0],self.bars,{}, {},
+                               deadline=time.monotonic()+10,max_slots=12)
+            self.assertGreater(result["foundation_total"]["visited"],before)
+
+    def test_focus_extra_slice_stops_at_storage_headroom_without_losing_cursor(self):
+        with engine.connect(":memory:") as db, patch.object(focus,"BASE_SLOTS",4), \
+                patch.object(focus,"CHECKPOINT_HEADROOM",1), \
+                patch.object(cr,"evaluate",return_value=("evaluated","id")):
+            asset,mode=focus.select(db,self.catalogs,self.today)
+            result=focus.batch(db,asset,data.MARKETS[0],self.bars,{}, {},
+                               deadline=time.monotonic()+10,max_slots=12)
+            self.assertEqual(result["slots"],4)
+            self.assertEqual(result["extension_slots"],0)
+            self.assertEqual(result["stop_reason"],"storage_headroom")
+            self.assertEqual(result["status"],"in_progress")
+            self.assertEqual(focus.progress(db,asset),result["foundation"])
+
+    def test_focus_does_not_spend_slots_after_deadline(self):
+        with engine.connect(":memory:") as db:
+            asset,mode=focus.select(db,self.catalogs,self.today)
+            result=focus.batch(db,asset,data.MARKETS[0],self.bars,{}, {},
+                               deadline=time.monotonic()-1,max_slots=12)
+            self.assertEqual(result["slots"],0)
+            self.assertEqual(result["stop_reason"],"time_budget")
+            self.assertEqual(result["foundation_total"]["visited"],0)
