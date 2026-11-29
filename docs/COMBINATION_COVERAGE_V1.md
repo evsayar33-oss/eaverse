@@ -104,9 +104,13 @@ karalisteye almaz; PAPER ve LIVE kararları değişmez.
 Ana ortak kombinasyon işçisi, öncelikle seed listesindeki BTC-USD ile başlar
 (katalogda varsa), sonra piyasalara dönüşümlü yayılır. Normal keşif, bağımsız
 kaynak işleri ve PAPER takibi sürer. Aktif PAPER işlenince odak araştırmasına
-her mevcut ana turda en fazla 180 saniye ve 2.048 kuyruk slotu ayrılır;
-14 dakikalık araştırma bütçesi korunur, gerçek throughput veri ve işlem
-maliyetine bağlıdır. Odak veri seti aynı tur içinde yeniden indirilmez.
+her mevcut ana turda en fazla 180 saniye ayrılır. İlk 2.048 slot eski
+temel bütçeyi korur; boş süre ve SQLite alanı varsa 8.192 slota kadar
+devam edilir. Ek araştırma en fazla yaklaşık bir 16 MiB arşiv partisi
+kadar canlı sayfa büyümesi (32 slotta bir kontrol) kullanır ve kalıcı
+checkpoint sınırının üçte ikisine ulaşıldığında ek slot açmaz. 14 dakikalık
+araştırma bütçesi korunur. Rapor gerçek süreyi, ek slotları, alan büyümesini
+ve durma nedenini gösterir; gerçek throughput veri ve işlem maliyetine bağlıdır. Odak veri seti aynı tur içinde yeniden indirilmez.
 Dört slottan sonra bir genişletme slotu verilir; tekli gösterge/olay,
 ikili, karma, büyük alt küme ve ayar şeritleri ayrı kalıcı ranklarla ilerler.
 
@@ -120,3 +124,5 @@ dönerek veri borcuna, daha büyük kombinasyonlara ve ayarlara devam eder.
 Temel taramanın bitmesi tüm matematiksel kataloğun tamamlanması değildir.
 Tüm mevcut ranklar ve başarısızlık kimlikleri korunur. Panelde odak,
 değerlendirilen/engellenen/henüz ziyaret edilmemiş temel tasarımlar gösterilir.
+
+Kapasite ayarlayıcısı, ilk 14 dakikalık tarama/odak evresini bağımsız PAPER ve ileri test kuyruğu süresinden ayrı ölçer. Sağlayıcı hatası nedeniyle sonuç alınamayan fakat işlenen varlık, süre kapasitesinde işlenmiş sayılır; geçerli veri kapsaması metriği ayrı kalır.
