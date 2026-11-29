@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import cohort, combination_focus, combination_research, conditional_paper, coverage, cross_asset_research, data, events, foundry, history_sources, indicator_research, model_research, paper_admission, paper_archive, qualification, reference, research, universe
+from . import capacity_policy, cohort, combination_focus, combination_research, conditional_paper, coverage, cross_asset_research, data, events, foundry, history_sources, indicator_research, model_research, paper_admission, paper_archive, qualification, reference, research, universe
 
 
 SCHEMA = """
@@ -417,7 +417,11 @@ def process_native_backlog(db,market_names,aligned_panel,aligned_markets,dates,c
  
 def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report=None, *,
         focus_seconds=combination_focus.SECONDS, focus_slots=combination_focus.MAX_SLOTS):
+    started = time.monotonic()
     now = datetime.now(UTC)
+    capacity = capacity_policy.choose(db, budget, event_budget, asset_limit or 72)
+    budget, event_budget, asset_limit = (capacity["budget"], capacity["event_budget"],
+                                         capacity["assets_per_market"])
     deadline = time.monotonic() + 14 * 60
     first_technical = db.execute('SELECT coalesce(max(rowid),0) FROM attempts').fetchone()[0]
     first_event = db.execute('SELECT coalesce(max(rowid),0) FROM event_trials').fetchone()[0]
@@ -781,6 +785,12 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
         dict(row) for row in db.execute("SELECT sequence,asset,start,cursor,status FROM paper ORDER BY sequence")
     ]
     report["pending_notifications"] = db.execute("SELECT COUNT(*) FROM outbox WHERE receipt IS NULL").fetchone()[0]
+    with db:
+        report["capacity"] = capacity_policy.record(
+            db, now.isoformat(), time.monotonic()-started, market_reports,
+            report.get("deferred_for_runtime", 0),
+            sum(x.get("new_trials", 0) + x.get("events", {}).get("new_trials", 0)
+                for x in report["assets"].values()), capacity)
     return report
 
 

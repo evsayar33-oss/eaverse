@@ -157,27 +157,31 @@ def render_paper(item):
 
 def render_overview(payload):
     view=summarize(payload)
-    st.subheader("Karar özeti")
-    cols=st.columns(5)
+    st.subheader("Bugün ne oldu?")
+    cap=view["capacity"]
+    cols=st.columns(4)
+    cols[0].metric("Yeni gerçek test",view["new_trials"]);cols[1].metric("Taranan varlık",cap.get("screened","—"))
+    cols[2].metric("Ertelenen varlık",cap.get("deferred","—"));cols[3].metric("Tur süresi",f"{cap.get('elapsed_seconds',0)/60:.1f} dk" if cap else "—")
+    if view["action_required"]:st.error("Müdahale gerekiyor: "+", ".join(f"{k} ({v})" for k,v in view["action_required"].items()))
+    elif view["new_trials"]:st.success("Yeni araştırmalar kaydedildi; müdahale gerektiren bir PAPER sorunu yok.")
+    else:st.info("Yeni test tamamlanmadı; bekleme nedenleri aşağıda gösteriliyor.")
+    st.subheader("Karar durumu")
+    cols=st.columns(4)
     cols[0].metric("Aktif PAPER",view["active"]);cols[1].metric("Doğrulanan PAPER",view["verified"])
     cols[2].metric("Kabul sırasında",view["waiting"]);cols[3].metric("Koşullu izleme",view["conditional_active"])
-    cols[4].metric("Son tur yeni test",view["new_trials"])
-    if view["paused"]: st.warning(f"{view['paused']} PAPER kaydında veri kontrolü gerekiyor.")
-    elif view["new_trials"]: st.success(f"Son turda {view['new_trials']} yeni test kaydedildi; {view['tested_assets']} varlık araştırılmış durumda.")
-    else: st.info("Son turda yeni test kaydedilmedi; ayrıntılı görünümde kuyruk ve veri nedenleri incelenebilir.")
+    if view["market_rows"]:st.dataframe(view["market_rows"],hide_index=True)
     if view["active_entries"]:
         st.subheader("İzlenen stratejiler")
         st.dataframe([{"Varlık":x["asset"],"PAPER":x["sequence"],"Durum":status(x),"Başlangıç":x["start"],
           "Son ölçüm":x.get("cursor") or "—","Net":pct(((x.get("progress") or {}).get("stats") or x.get("result") or {}).get("net"),signed=True)}
           for x in view["active_entries"]],hide_index=True)
-        index=st.selectbox("PAPER ayrıntısı",range(len(view["active_entries"])),format_func=lambda i:f"{view['active_entries'][i]['asset']} · PAPER #{view['active_entries'][i]['sequence']}")
-        render_paper(view["active_entries"][index])
+        st.caption("Grafik, backtest ve sabit strateji kuralları Ayrıntılı araştırma görünümündedir.")
     else: st.info("Şu anda aktif PAPER kaydı yok.")
     tracked=[x for x in view["conditional_records"] if x.get("status") in ("conditional_active","conditional_completed_positive","conditional_completed_failed")]
     if tracked:
         st.subheader("Koşullu izleme sonuçları");st.dataframe(pd.DataFrame(tracked[:50]),hide_index=True)
-    with st.expander("Bekleyen ve durdurulan işler"):
-        st.dataframe([{"Neden":k,"Adet":v} for k,v in view["blockers"].items()],hide_index=True)
+    st.subheader("Neden bekliyor?")
+    st.dataframe([{"Neden":k,"Adet":v} for k,v in view["blockers"].items() if v],hide_index=True)
 
 
 def render_panel(payload):

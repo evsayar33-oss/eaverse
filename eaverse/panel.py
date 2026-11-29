@@ -60,6 +60,7 @@ def projection(db_path, report, run_url):
                        for row in db.execute("SELECT asset,COUNT(*) FROM attempts WHERE version NOT LIKE 'coverage-%' GROUP BY asset ORDER BY asset")],
         }
         research["markets"] = report.get("markets",{})
+        research["capacity"] = report.get("capacity",{})
         research["history_summary"] = report.get("history_summary",{})
         research["paper_admission"] = report.get("paper_admission") or paper_admission.summary(db)
         research["conditional_paper"] = report.get("conditional_paper") or conditional_paper.summary(db)
