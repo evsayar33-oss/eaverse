@@ -67,7 +67,7 @@ Yeni risk ve koşullu PAPER sözleşmesi: [Capital survival and recovery v2](doc
 The independent `coverage-role-confluence-v1` engine tests EMA 9/21/50/100
 alignment, cross, pullback and breakout with separate confirmations, holding and
 exit rules. It visits all assets in the normal research rotation, adds explicit
-long/short/neutral semantics and completed higher-timeframe confirmation inspired
+long/short/neutral semantics, non-EMA trend/trigger roles and completed higher-timeframe confirmation inspired
 by Tier-1. Full registered family subsets, alternative period stacks and
 parameter variations advance by durable rank. Historical candidates enter the
 existing Superlab/conditional-PAPER process without changing prior experiments.

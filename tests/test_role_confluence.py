@@ -85,10 +85,33 @@ class RoleConfluenceTests(unittest.TestCase):
         self.assertEqual(set(map(len,higher)),set(range(3,len(c.FAMILIES)+1)))
         self.assertEqual(len(c.higher_subset(sum(c.higher_counts())-1))>=3,True)
         self.assertEqual(set(c.CURATED[4]),{"bank:"+n for n in c.bank.REQUESTED})
-        for rank in (0,1,37,299,100000):
+        for rank in (0,1,37,299,100000,100001):
             spec=c.plan("US:A","1d","settings",rank)
             self.assertEqual(spec,c.plan("US:A","1d","settings",rank))
             c.targets(bars,spec)
+
+    def test_indicator_role_pairs_are_not_ema_dependent(self):
+        bars=random_bars(2000)
+        keys=[]
+        for rank in range(len(c.ROLE_PAIRS)):
+            spec=c.plan("CRYPTO:TEST","1d","indicator_roles",rank)
+            self.assertIsNone(spec["periods"])
+            keys.append((spec["trend_rule"]["family"],spec["trigger_rule"]["family"]))
+        self.assertEqual(len(set(keys)),len(c.ROLE_PAIRS))
+        self.assertEqual(keys[0],("bank:supertrend","bank:wavetrend"))
+        for rank in (0,1,2,3,4,5,len(c.ROLE_PAIRS)*2,c.total("indicator_roles")-1):
+            spec=c.plan("CRYPTO:TEST","1d","indicator_roles",rank)
+            full,t,v=c.targets(bars,spec)
+            _,p,pv=c.targets(bars.iloc[:1700],spec)
+            pd.testing.assert_series_equal(t.loc[p.index],p)
+            pd.testing.assert_series_equal(v.loc[pv.index],pv)
+            self.assertTrue(set(t.unique()).issubset({-1.,0.,1.}))
+        with engine.connect(":memory:") as db:
+            spec=c.plan("CRYPTO:TEST","1d","indicator_roles",0)
+            status,ident=c.evaluate(db,"CRYPTO:TEST",data.MARKETS[0],bars,spec,"indicator_roles")
+            self.assertEqual(status,"evaluated")
+            original=dict(db.execute("SELECT * FROM attempts WHERE id=?",(ident,)).fetchone())
+            self.assertEqual(conditional_paper.verify_record(original),spec)
 
     def test_actual_return_paths_and_new_engine_paper_replay(self):
         # Alternating long directional waves, no future labels.

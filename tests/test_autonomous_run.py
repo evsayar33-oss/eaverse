@@ -50,6 +50,8 @@ class AutonomousRunTests(unittest.TestCase):
             self.assertGreater(report["assets"]["CRYPTO:ETH-USD"]["new_trials"],0)
             assets=db.execute("SELECT DISTINCT asset FROM attempts WHERE version=?",(engine.combination_research.VERSION,)).fetchall()
             self.assertEqual([row[0] for row in assets],["CRYPTO:BTC-USD"])
+            self.assertEqual(report["role_confluence"]["assets"],2)
+            self.assertGreater(report["new_role_confluence_trials"],0)
 
     def test_market_alert_distinguishes_short_history_from_data_failure(self):
         market=data.MARKETS[2]

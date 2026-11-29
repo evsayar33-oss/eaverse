@@ -24,6 +24,12 @@ rotation, not just the one asset selected by generic combination focus.
   crosses. Curated combinations deliberately cover Supertrend/RSI,
   WaveTrend/StochRSI, Ichimoku/CMF/ADX, Bollinger/CCI/RSI, all seven requested
   indicators together, and OBV/MACD/MFI.
+* An independent non-EMA lane rotates directional trend-family states with
+  distinct indicator triggers (including oscillator recovery and crossover),
+  optional extra family confirmation and volume. Supertrend/WaveTrend,
+  Ichimoku/RSI, Supertrend/StochRSI, MACD/CCI and other explicit role pairs
+  begin the search. Trend break, opposite trend and trigger reversal are
+  independent exits; these hypotheses need no EMA stack.
 * Like Tier-1's timeframe confluence approach, compare strict HTF confirmation
   against a weighted grade. The daily entry uses the previous completed week;
   the weekly entry uses the previous completed month; no partial higher

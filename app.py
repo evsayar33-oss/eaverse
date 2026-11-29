@@ -316,7 +316,7 @@ def render_panel(payload):
             cols[0].metric("Gerçek sentez testleri",rc["trials"],delta=None if research.get("new_role_confluence_trials") is None else f"+{research['new_role_confluence_trials']} son tur")
             cols[1].metric("Denenen varlık",rc["assets"])
             cols[2].metric("Geçmiş/indikatör verisi gerekli",rc["pending"])
-            st.caption("EMA 9/21/50/100 ile diğer sıralamalar, kesişim, geri çekilme, hacim ve gösterge teyitleri; açık yön ve ayrı çıkış kuralı. Sadece tamamlanmış 1G/1Hf barlar.")
+            st.caption("EMA 9/21/50/100 ile diğer sıralamalar ve EMA gerektirmeyen trend/tetikleyici sentezleri, kesişim, geri çekilme, hacim ve gösterge teyitleri; açık yön ve ayrı çıkış kuralı. Sadece tamamlanmış 1G/1Hf barlar.")
             st.dataframe(rc["by_market_frame"],hide_index=True)
             with st.expander("Sentez kataloğu"):
                 st.dataframe(rc.get("by_lane",[]),hide_index=True)

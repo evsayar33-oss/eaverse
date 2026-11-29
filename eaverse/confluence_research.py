@@ -33,10 +33,10 @@ FAMILIES = combo.BANK + combo.LEGACY
 CURATED = (("bank:supertrend","bank:rsi"), ("bank:wavetrend","bank:stochastic_rsi"),
            ("bank:ichimoku","bank:cmf","bank:adx"), ("bank:bollinger","bank:cci","bank:rsi"),
            tuple("bank:"+x for x in bank.REQUESTED), ("legacy:obv","bank:macd","bank:mfi"))
-LANES = ("foundation", "curated", "single", "pair", "higher", "stack_settings", "settings")
+LANES = ("foundation", "curated", "indicator_roles", "single", "pair", "higher", "stack_settings", "settings")
 MIN_BARS = 120
 POLICY = {**foundry.POLICY, "version": VERSION,
-          "role_semantics": "directional_ema_stack_trigger_confirmation_persistent_exit_v1",
+          "role_semantics": "directional_trend_trigger_confirmation_persistent_exit_v1",
           "higher_timeframe": "previous_completed_week_or_month_only",
           "path": "compounded_calendar_week_returns",
           "min_bars": MIN_BARS, "catalog": "finite_base_and_family_subsets_plus_seeded_settings"}
@@ -67,6 +67,15 @@ TREND = {"ichimoku","supertrend","aroon","dmi","vortex","kama","ema","sma",
          "macd","macd_multi","ppo","trix","tsi","breakout","donchian"}
 STRENGTH = set(NEUTRAL_LEGACY) | {"adx"}
 RISK = {"atr_window":14,"stop":None,"tp":None,"trail":None,"partial":False,"staged":False,"max_hold":None}
+ROLE_TRENDS=tuple(k for k in FAMILIES if k.split(":",1)[1] in TREND | {"keltner","momentum","rsi_trend","bollinger"})
+ROLE_TRIGGERS=tuple(k for k in FAMILIES if k.split(":",1)[1] not in STRENGTH)
+ROLE_PRIORITY=(("bank:supertrend","bank:wavetrend"),("bank:ichimoku","bank:rsi"),
+               ("bank:supertrend","bank:stochastic_rsi"),("bank:macd","bank:cci"),
+               ("bank:bollinger","bank:stochastic_rsi"),("bank:kama","bank:mfi"))
+ROLE_PAIRS=ROLE_PRIORITY+tuple((a,b) for a,b in itertools.product(ROLE_TRENDS,ROLE_TRIGGERS)
+                              if a!=b and (a,b) not in ROLE_PRIORITY)
+ROLE_EXIT=("trend_break","opposite_trend","trigger_reverse")
+
 
 
 def group(key):
@@ -158,6 +167,7 @@ def total(lane):
     variants=len(DIRECTIONS)*len(CONFIRM)*len(ENTRIES)*len(VOLUME)*3
     return {"foundation":len(foundation_grid()),"single":len(FAMILIES)*len(DIRECTIONS)*len(ENTRIES)*len(VOLUME)*3,
             "curated":len(CURATED)*len(DIRECTIONS)*len(CONFIRM)*len(ENTRIES)*len(VOLUME)*3,
+            "indicator_roles":len(ROLE_PAIRS)*(len(FAMILIES)-1)*len(DIRECTIONS)*len(VOLUME)*3*len(ROLE_EXIT),
             "pair":math.comb(len(FAMILIES),2)*variants,
             "higher":sum(higher_counts())*variants,"stack_settings":len(STACKS)*len(DIRECTIONS)*len(ENTRIES)*len(VOLUME),
             "settings":None}[lane]
@@ -168,9 +178,25 @@ def plan(asset,frame,lane,rank):
     rng=random.Random(research.digest([VERSION,asset,frame,lane,str(rank)]))
     periods=BASE_STACK;entry="alignment";exit_="stack_break";direction="long"
     volume=1.5;window=1;context="off";names=();logic="all";mode="state";risk=RISK.copy()
-    breakout=20;volume_window=20;size=1.;confirmation_window=1
+    breakout=20;volume_window=20;size=1.;confirmation_window=1;role_fields={}
     if lane=="foundation":
         exit_,context,window,volume,entry,direction=foundation_grid()[rank]
+    elif lane=="indicator_roles":
+        cycle,offset=divmod(rank,len(ROLE_PAIRS))
+        trend,trigger=ROLE_PAIRS[offset]
+        cycle,di=divmod(cycle,len(DIRECTIONS))
+        cycle,vo=divmod(cycle,len(VOLUME))
+        cycle,mo=divmod(cycle,3)
+        cycle,ex=divmod(cycle,len(ROLE_EXIT))
+        direction=DIRECTIONS[(di+offset)%len(DIRECTIONS)]
+        volume=(1.2,None,1.5,2.)[(vo+offset%2)%len(VOLUME)]
+        trigger_mode=("recovery","cross","state")[mo]
+        exit_=ROLE_EXIT[ex];entry="indicator_trigger";periods=None;window=3
+        pool=tuple(k for k in FAMILIES if k not in (trend,trigger))
+        names=() if cycle==0 else (pool[cycle-1],)
+        # Explicit trend and entry trigger; neither needs an EMA anchor.
+        role_fields={"trend_rule":confirmation_rule(trend,rng,frame,"state"),
+                     "trigger_rule":confirmation_rule(trigger,rng,frame,trigger_mode)}
     elif lane in ("curated","single","pair","higher"):
         # Enumerate each family/subset before advancing to the next setting.
         subsets=len(CURATED) if lane=="curated" else len(FAMILIES) if lane=="single" else math.comb(len(FAMILIES),2) if lane=="pair" else sum(higher_counts())
@@ -221,19 +247,34 @@ def plan(asset,frame,lane,rank):
                     tp=rng.choice((None,2.,4.,6.)),trail=rng.choice((None,1.5,2.,3.)),
                     staged=rng.choice((False,True)),max_hold=rng.choice((None,10,20,40)))
         risk["partial"]=risk["tp"] is not None and rng.choice((False,True))
+        if rank%2:
+            trend,trigger=rng.choice(ROLE_PAIRS)
+            def directional(key,role_mode):
+                # A parameter variant such as Bollinger bandwidth is purely
+                # activity/strength and cannot serve as a directional anchor.
+                for _ in range(16):
+                    r=confirmation_rule(key,rng,frame,role_mode,True)
+                    if r["bull"]!=r["bear"]: return r
+                return confirmation_rule(key,rng,frame,role_mode)
+            role_fields={"trend_rule":directional(trend,"state"),"trigger_rule":directional(trigger,mode)}
+            periods=None;entry="indicator_trigger";exit_=rng.choice(ROLE_EXIT+("confirmation_reverse",))
+            # Extra confirmation cannot repeat the exact primary family role.
+            names=tuple(k for k in names if k not in (trend,trigger))
+            if len(names)<2: logic="all"
+            if not names and exit_=="confirmation_reverse": exit_="trend_break"
     else: raise ValueError("unknown confluence lane")
     rules=[confirmation_rule(k,rng,frame,mode,lane=="settings") for k in names]
-    return {"frame":frame,"periods":list(periods),"entry":entry,"exit":exit_,"direction":direction,
+    return {"frame":frame,"periods":list(periods) if periods else None,"entry":entry,"exit":exit_,"direction":direction,
             "volume_ratio":volume,"volume_window":volume_window if volume is not None else None,
             "trigger_window":window,"confirmation_window":confirmation_window,"breakout_window":breakout if entry=="breakout" else None,
-            "context":context,"rules":rules,"logic":logic,"size":size,"risk":risk}
+            "context":context,"rules":rules,"logic":logic,"size":size,"risk":risk,**role_fields}
 
 
 def warmup(spec):
-    warm=max(spec["periods"])+2
+    warm=max(spec["periods"] or [1])+2
     if spec["volume_ratio"] is not None: warm=max(warm,spec["volume_window"]+2)
     if spec["breakout_window"]: warm=max(warm,spec["breakout_window"]+2)
-    for r in spec["rules"]:
+    for r in spec["rules"]+[spec[k] for k in ("trend_rule","trigger_rule") if k in spec]:
         for direction in ("bull","bear"):
             value=r[direction]
             warm=max(warm,bank.warmup(value) if r["family"].startswith("bank:") else foundry.warmup({"rules":[value],"risk":{"atr_window":1}}))
@@ -287,24 +328,32 @@ def vote(flags,rules,logic,index):
 def targets(daily,spec):
     current=daily if spec["frame"]=="1d" else coverage.weekly(daily)
     c,h,l=current.close,current.high,current.low
-    a,b,d,e=[c.ewm(span=n,min_periods=n,adjust=False).mean() for n in spec["periods"]]
-    valid=a.notna()&b.notna()&d.notna()&e.notna()
-    bull=(a>b)&(b>d)&(d>e);bear=(a<b)&(b<d)&(d<e)
     entry=spec["entry"]
-    if entry=="alignment":
-        long_trigger=bull&~bull.shift(fill_value=False);short_trigger=bear&~bear.shift(fill_value=False)
-    elif entry=="fast_cross":
-        long_trigger=bull&(a.shift()<=b.shift());short_trigger=bear&(a.shift()>=b.shift())
-    elif entry=="pullback":
-        long_trigger=bull&(l<=a)&(c>a);short_trigger=bear&(h>=a)&(c<a)
-    elif entry=="breakout":
-        high=h.shift().rolling(spec["breakout_window"]).max();low=l.shift().rolling(spec["breakout_window"]).min()
-        valid &= high.notna()&low.notna()
-        long_trigger=bull&(c>high);short_trigger=bear&(c<low)
-    elif entry=="state":
-        long_trigger=bull;short_trigger=bear
-    else: raise ValueError("unknown confluence entry")
-    if entry in ("alignment","fast_cross"): valid &= valid.shift(fill_value=False)
+    if entry=="indicator_trigger":
+        bull,bear,valid=rule_pair(current,spec["trend_rule"])
+        lb,sb,trigger_valid=rule_pair(current,spec["trigger_rule"])
+        # If a purported directional trend has contradictory votes, stay flat.
+        conflict=bull&bear;bull=bull&~conflict;bear=bear&~conflict
+        valid &= trigger_valid
+        long_trigger=bull&lb;short_trigger=bear&sb
+    else:
+        a,b,d,e=[c.ewm(span=n,min_periods=n,adjust=False).mean() for n in spec["periods"]]
+        valid=a.notna()&b.notna()&d.notna()&e.notna()
+        bull=(a>b)&(b>d)&(d>e);bear=(a<b)&(b<d)&(d<e)
+        if entry=="alignment":
+            long_trigger=bull&~bull.shift(fill_value=False);short_trigger=bear&~bear.shift(fill_value=False)
+        elif entry=="fast_cross":
+            long_trigger=bull&(a.shift()<=b.shift());short_trigger=bear&(a.shift()>=b.shift())
+        elif entry=="pullback":
+            long_trigger=bull&(l<=a)&(c>a);short_trigger=bear&(h>=a)&(c<a)
+        elif entry=="breakout":
+            high=h.shift().rolling(spec["breakout_window"]).max();low=l.shift().rolling(spec["breakout_window"]).min()
+            valid &= high.notna()&low.notna()
+            long_trigger=bull&(c>high);short_trigger=bear&(c<low)
+        elif entry=="state":
+            long_trigger=bull;short_trigger=bear
+        else: raise ValueError("unknown confluence entry")
+        if entry in ("alignment","fast_cross"): valid &= valid.shift(fill_value=False)
     volume_ok=pd.Series(True,index=current.index)
     if spec["volume_ratio"] is not None:
         baseline=current.volume.shift().rolling(spec["volume_window"]).mean()
@@ -339,7 +388,9 @@ def targets(daily,spec):
     enter_long=recent(long_trigger,bull)&bull&volume_ok&long_confirm&valid
     enter_short=recent(short_trigger,bear)&bear&volume_ok&short_confirm&valid
     style=spec["exit"]
-    if style=="stack_break": exit_long,exit_short=~bull,~bear
+    if style in ("stack_break","trend_break"): exit_long,exit_short=~bull,~bear
+    elif style=="opposite_trend": exit_long,exit_short=bear,bull
+    elif style=="trigger_reverse": exit_long,exit_short=sb&~lb,lb&~sb
     elif style=="fast_cross": exit_long,exit_short=a<=b,a>=b
     elif style=="price_fast": exit_long,exit_short=c<a,c>a
     elif style=="slow_cross": exit_long,exit_short=d<=e,d>=e
@@ -412,6 +463,7 @@ def run_asset(db,asset,market,bars,deadline=None):
             # syntheses a broad initial sweep, rather than waiting for random draws.
             if lane=="foundation": budget=12 if frame=="1d" and pos==0 else 6 if frame=="1d" else 3
             elif lane=="curated": budget=len(CURATED) if frame=="1d" and pos==0 else 2
+            elif lane=="indicator_roles": budget=len(ROLE_PRIORITY) if frame=="1d" and pos==0 else 2
             elif lane=="single": budget=len(bank.REQUESTED) if frame=="1d" and pos==0 else 2
             elif lane=="pair": budget=4 if frame=="1d" and pos==0 else 2
             else: budget=1
