@@ -17,8 +17,8 @@ class ExpansionTests(unittest.TestCase):
         sec = json.dumps({"fields": ["cik", "name", "ticker", "exchange"],
                           "data": [[1, "Issuer", "BRK.B", "NYSE"], [2, "OTC", "TICK", "OTC"]]})
         self.assertEqual(universe.sec_symbols(sec), {"BRK-B"})
-        kap = '<a href="/tr/sirket-bilgileri/ozet/1107-turk-hava"><div>THYAO</div>'
-        self.assertEqual(universe.kap_symbols(kap), {"THYAO.IS"})
+        with self.assertRaisesRegex(ValueError,"market headings missing"):
+            universe.kap_symbols('<a href="/tr/sirket-bilgileri/ozet/1107-turk-hava"><div>THYAO</div>')
         pairs = json.dumps([{"id": "BTC-USD", "base_currency": "BTC", "quote_currency": "USD", "status": "online"},
                             {"id": "ETH-EUR", "base_currency": "ETH", "quote_currency": "EUR", "status": "online"}])
         self.assertEqual(universe.coinbase_symbols(pairs), {"BTC-USD"})

@@ -285,6 +285,41 @@ class NativePaperTests(unittest.TestCase):
             self.assertEqual(native.summary(db)["counts"],{"conditional_active":4})
             self.assertEqual(db.execute("SELECT count(*) FROM paper").fetchone()[0],0)
 
+    def test_legacy_pending_audits_and_exact_venue_recover_without_weakening_gate(self):
+        from eaverse import paper_admission, history_sources
+        b=frame();now=now_for(b)
+        with engine.connect(":memory:") as db,patch.dict(os.environ,{"GITHUB_ACTIONS":"false"}):
+            outcomes=[
+                ("CRYPTO:BTC-USD","coinbase","unsupported_fractional_sizing"),
+                ("CRYPTO:ETH-USD","coinbase",None),
+                ("CRYPTO:BINANCE_SPOT:BTCUSDT","binance_spot","matched"),
+                ("CRYPTO:OKX_SPOT:BTC-USDT","okx_spot","matched"),
+                ("CRYPTO:SOL-USD","coinbase","mismatch"),
+                ("CRYPTO:ADA-USD","other","matched"),
+            ]
+            for n,(asset,source,audit) in enumerate(outcomes,5):
+                spec={"rules":[["sma",n]],"vote":1,"sizing":"full","confirmation":1}
+                d={"pass":True,"net":.15};v={"pass":True,"net":.04}
+                if audit:
+                    v["execution_audit"]={"status":audit}
+                db.execute("INSERT INTO attempts VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (research.VERSION,asset,research.digest(spec),"sma",research.canonical(spec),source,
+                     data.fingerprint(b),str(b.index[-1].date()),"test",research.canonical(research.POLICY),
+                     research.canonical(d),research.canonical(v)))
+            self.assertEqual(paper_admission.seed(db),6)
+            self.assertEqual(native.harvest_legacy(db,now),5)
+            self.assertEqual(native.harvest_legacy(db,now),0)
+            states={x["asset"]:x["status"] for x in db.execute("SELECT asset,status FROM paper_candidates")}
+            self.assertEqual(states,{asset:"conditional_handoff" if index<4 else "invalid_evidence"
+                                      for index,(asset,_,_) in enumerate(outcomes)})
+            assets=[asset for asset,_,_ in outcomes[:4]]
+            markets={asset:history_sources.market_for_symbol(M,asset.split(":",1)[1]) for asset in assets}
+            result=native.run(db,{asset:b for asset in assets},markets,{},{},now,seconds=30)
+            self.assertEqual(result["outcomes"],{"conditional_active":4},result)
+            self.assertEqual(db.execute("SELECT count(*) FROM paper").fetchone()[0],0)
+            for row in db.execute("SELECT forward FROM native_paper_candidates WHERE status='conditional_active'"):
+                self.assertEqual(json.loads(row["forward"])["observed_bars"],0)
+
     def test_actual_autonomous_cycle_admits_native_candidate(self):
         b=frame()
         with engine.connect(":memory:") as db,patch.dict(os.environ,{"GITHUB_ACTIONS":"false"}):

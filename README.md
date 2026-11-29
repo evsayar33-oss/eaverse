@@ -9,7 +9,7 @@ Araştırma işi tanımlı kamuya açık depoların README sürümlerini kontrol
 | Piyasa | Varlık listesi | Günlük veri | En fazla varlık/tur |
 |---|---|---|---:|
 | ABD | SEC borsa kotu listesi, Nasdaq Trader yedeği ve başlangıç ETF'leri | Yahoo | 40 |
-| BIST | KAP BIST şirketleri | Yahoo | 32 |
+| BIST | KAP pay piyasası ve BYF pazarları, BIST BYF listesi | Yahoo | 32 |
 | Kripto | Coinbase Exchange aktif USD spot pariteleri | Coinbase Exchange | 24 |
 
 Saatte bir tur planlanır; aynı anda yalnızca bir kalıcı araştırma turu çalışır. Liste kaynakları günlük yenilenir. Canlı ABD listesi erişilemezse son başarılı liste veya tarihli SEC kopyası kullanılır. Rapor canlı liste, önbellek ve bu kopyayı ayırt eder. Kuyruk her turda aktif PAPER varlıklarına öncelik verir. Kalan kapasite yeni sembollere ve daha önce işlem verisi doğrulanan varlıklara ayrılır. Her aday en az 600 ardışık tamamlanmış günlük bar ister. Yeni kotlar ve fiyat verisi eksik semboller raporda ayrı görünür. Listenin tamamı birden çok turda taranır. Mevcut BIST ve ABD listeleri geçmiş endeks üyeliğini, delist verisini ve geçmişteki tüm şirketleri kapsamaz.
