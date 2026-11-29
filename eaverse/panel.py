@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-from . import archive, checkpoint, combination_focus, combination_research, confluence_research, conditional_paper, coverage, foundry, indicator_research, paper_admission, research as research_engine
+from . import archive, checkpoint, combination_focus, combination_research, confluence_research, mechanism_research, short_history, conditional_paper, coverage, foundry, indicator_research, paper_admission, research as research_engine
 from .delivery import gh
 
 
@@ -59,6 +59,9 @@ def projection(db_path, report, run_url):
                         "new_trials": assets.get(row[0], {}).get("new_trials", 0)}
                        for row in db.execute("SELECT asset,COUNT(*) FROM attempts WHERE version NOT LIKE 'coverage-%' GROUP BY asset ORDER BY asset")],
         }
+        research["mechanism_research"]=mechanism_research.summary(db)
+        research["new_mechanism_trials"]=report.get("new_mechanism_trials")
+        research["short_history"]=short_history.summary(db)
         research["role_confluence"] = confluence_research.summary(db)
         research["new_role_confluence_trials"] = report.get("new_role_confluence_trials")
         research["markets"] = report.get("markets",{})

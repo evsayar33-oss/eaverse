@@ -289,7 +289,7 @@ def render_panel(payload):
         if research.get("markets"):
             with st.expander("Varlık evreni ve doğrulanan geçmiş", expanded=True):
                 coverage=research.get("history_summary",{})
-                st.dataframe([{"Piyasa":name,"Aday":row["universe"],"Son tur doğrulanan":row["screened"],
+                st.dataframe([{"Piyasa":name,"Aday":row["universe"],"Son tur uzun geçmiş":row["screened"],"Kısa geçmiş ileri araştırma":row.get("short_history",0),
                                "Doğrulanmış geçmiş (varlık)":coverage.get(name,{}).get("validated_assets",0),
                                "6 yıldan uzun":coverage.get(name,{}).get("over_six_years",0),
                                "En eski doğrulanmış gün":coverage.get(name,{}).get("oldest_verified_bar"),
@@ -309,6 +309,30 @@ def render_panel(payload):
                             delta=None if research.get("new_foundry_trials") is None else f"+{research['new_foundry_trials']} son tur")
             st.caption("Coverage, Foundry, genişletilmiş indikatörler ve ortak kombinasyonlar ana teknik sayacına dahil değildir. Tüm teknik denemeler sayacı bunları da içerir. "
                        "Bağımsız araştırma iş akışlarının kanıtları ayrı GitHub Actions raporlarındadır; planlanan testler sayılmaz.")
+        if research.get("mechanism_research"):
+            mr=research["mechanism_research"]
+            st.subheader("Uyarlanabilir piyasa davranışı araştırması")
+            cols=st.columns(3)
+            cols[0].metric("Gerçek mekanizma testi",mr["tests"],delta=research.get("new_mechanism_trials"))
+            cols[1].metric("Hesaplama ailesi",len(mr["families"]))
+            cols[2].metric("Veri gerektiren hipotez",mr["pending"])
+            st.caption("Başarısız veya olumlu keşif sonuçlarından yeni kurallar türetilir. Doğrulama sonuçları mutasyon seçimine girmez.")
+            st.dataframe(mr["by_market_frame"],hide_index=True)
+            with st.expander("Yeni hipotez nedenleri"):
+                st.write(mr["families"])
+                st.dataframe(mr["adaptive_mutations"],hide_index=True)
+        if research.get("short_history"):
+            sh=research["short_history"]
+            st.subheader("Kısa geçmiş · gerçek ileri araştırma")
+            cols=st.columns(3)
+            cols[0].metric("Takip edilen varlık",sh["assets"])
+            cols[1].metric("Önceden kaydedilmiş deney",sh["trials"])
+            cols[2].metric("Pozitif ileri araştırma",sh["counts"].get("prospective_positive_research",0))
+            st.caption("En az 30 geçerli günlük bar ile ön kayıt; 60 bardan itibaren yeni kural çiftleri. Yalnızca kayıt sonrasındaki yeni kapanmış barlar sayılır; 90 bar hedefi, az işlemde 270 bara kadar önceden tanımlı uzatma. Normal PAPER veya canlı işlem onayı değildir.")
+            st.write(sh["counts"])
+            st.dataframe(sh["by_market"],hide_index=True)
+            with st.expander("İleri deney kayıtları"):
+                st.dataframe(sh["records"],hide_index=True)
         if research.get("role_confluence"):
             rc=research["role_confluence"]
             st.subheader("EMA ve gösterge sentezi · Giriş/çıkış rolleri")

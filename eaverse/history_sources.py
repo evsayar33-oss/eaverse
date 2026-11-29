@@ -92,25 +92,25 @@ def closed_end(now):
     return (now-timedelta(minutes=10)).replace(hour=0,minute=0,second=0,microsecond=0)
 
 
-def contiguous_crypto(records,end,status,requested_start):
+def contiguous_crypto(records,end,status,requested_start,*,minimum=600):
     index=pd.DatetimeIndex(records,tz="UTC").tz_localize(None)
     bars=pd.DataFrame(list(records.values()),index=index,columns=data.COLUMNS).sort_index()
     if bars.empty:
         raise ValueError("insufficient venue history")
     expected=pd.date_range(bars.index[0],end.date()-timedelta(days=1),freq="D")
     gaps=expected.difference(bars.index)
-    if len(gaps) and (expected>gaps[-1]).sum()>=600:
+    if len(gaps) and (expected>gaps[-1]).sum()>=minimum:
         expected=expected[expected>gaps[-1]]
         bars=bars.loc[expected[0]:]
         status="truncated_gap"
-    result=data.validate(bars,expected)
+    result=validated_history(bars,expected,minimum)
     result.attrs.update(history_status=status,requested_start=str(requested_start.date()),
                         history_from=str(result.index[0].date()),history_through=str(result.index[-1].date()),
                         history_bars=len(result))
     return result
 
 
-def coinbase_long(symbol,now):
+def coinbase_long(symbol,now,*,minimum=600):
     end=closed_end(now)
     cursor=end
     records={}
@@ -123,7 +123,7 @@ def coinbase_long(symbol,now):
         try:
             rows=data.candle_request(symbol,start,cursor)
         except (OSError,ValueError,RuntimeError) as exc:
-            if len(records)<600:
+            if len(records)<minimum:
                 raise
             status="older_page_unavailable:"+type(exc).__name__
             break
@@ -143,7 +143,7 @@ def coinbase_long(symbol,now):
         cursor=start
         if cursor==CRYPTO_START:
             status="requested_floor_reached"
-    return contiguous_crypto(records,end,status,CRYPTO_START)
+    return contiguous_crypto(records,end,status,CRYPTO_START,minimum=minimum)
 
 
 def venue_page(venue,pair,before):
@@ -167,7 +167,7 @@ def venue_page(venue,pair,before):
     return obj["data"]
 
 
-def venue_history(venue,pair,now):
+def venue_history(venue,pair,now,*,minimum=600):
     end=closed_end(now)
     before=int(end.timestamp()*1000)
     floor=int(CRYPTO_START.timestamp()*1000)
@@ -183,7 +183,7 @@ def venue_history(venue,pair,now):
         try:
             rows=venue_page(venue,pair,before)
         except (OSError,ValueError,KeyError,TypeError) as exc:
-            if len(records)<600:
+            if len(records)<minimum:
                 raise
             status="older_page_unavailable:"+type(exc).__name__
             break
@@ -213,7 +213,7 @@ def venue_history(venue,pair,now):
         before=previous
     else:
         status="bounded_page_limit"
-    return contiguous_crypto(records,end,status,CRYPTO_START)
+    return contiguous_crypto(records,end,status,CRYPTO_START,minimum=minimum)
 
 
 @lru_cache(maxsize=8)
@@ -240,6 +240,18 @@ def invalid_equity_rows(bars):
             | (values.volume<0))
 
 
+def validated_history(bars,expected,minimum=600):
+    if minimum==600 or len(bars)>=600:
+        return data.validate(bars,expected)
+    if minimum<1 or len(bars)<minimum:
+        raise ValueError(f"fewer than {minimum} completed bars")
+    if not bars.index.is_unique or not bars.index.equals(expected):
+        raise ValueError("unexpected session series")
+    if invalid_equity_rows(bars).any():
+        raise ValueError("non-finite or inconsistent OHLCV")
+    return bars.astype(float)
+
+
 def equity_frame(raw):
     bars=raw.rename(columns=str.lower)[data.COLUMNS].copy()
     bars.index=bars.index.tz_localize(None).normalize()
@@ -248,11 +260,11 @@ def equity_frame(raw):
     return bars
 
 
-def bist_completed_history(ticker,bars,completed,end):
+def bist_completed_history(ticker,bars,completed,end,*,minimum=600):
     """Recover an actual one-session Yahoo response, then keep a valid suffix."""
     latest=completed[-1]
-    if len(completed[completed>=bars.index[0]])<600:
-        raise InsufficientEquityHistory("fewer than 600 completed bars (short listing history)")
+    if len(completed[completed>=bars.index[0]])<minimum:
+        raise InsufficientEquityHistory(f"fewer than {minimum} completed bars (short listing history)")
     refetched=False
     if latest not in bars.index or invalid_equity_rows(bars.loc[[latest]]).iloc[0]:
         try:
@@ -290,11 +302,11 @@ def bist_completed_history(ticker,bars,completed,end):
         # final session. Only discard the old prefix through the last anomaly.
         cutoff=anomalies[-1]
         expected=expected[expected>cutoff]
-        if len(expected)<600:
-            raise BistHistoryError(f"BIST history integrity: {len(expected)} contiguous completed sessions after {cutoff.date()} (600 required)")
+        if len(expected)<minimum:
+            raise BistHistoryError(f"BIST history integrity: {len(expected)} contiguous completed sessions after {cutoff.date()} ({minimum} required)")
         bars=bars.loc[bars.index>cutoff]
         status="truncated_history_integrity"
-    result=data.validate(bars,expected)
+    result=validated_history(bars,expected,minimum)
     if refetched:
         status+=":exact_daily_refetch"
     result.attrs.update(history_status=status,latest_daily_refetched=refetched,
@@ -302,7 +314,7 @@ def bist_completed_history(ticker,bars,completed,end):
     return result
 
 
-def equities_long(symbol,market,now,*,start=EQUITY_START):
+def equities_long(symbol,market,now,*,start=EQUITY_START,minimum=600):
     import yfinance as yf
     cal=equity_calendar(market.calendar,now.date())
     sessions=cal.sessions[cal.sessions<=pd.Timestamp(now.date())]
@@ -327,39 +339,40 @@ def equities_long(symbol,market,now,*,start=EQUITY_START):
     if bars.empty:
         raise ValueError("Yahoo returned no completed history")
     if market.name=="BIST":
-        result=bist_completed_history(ticker,bars,completed,end)
+        result=bist_completed_history(ticker,bars,completed,end,minimum=minimum)
         status=result.attrs["history_status"]
     else:
         # A listing starts at its first observed bar; never manufacture pre-IPO prices.
         expected=completed[completed>=bars.index[0]]
         status="provider_history_boundary"
         gaps=expected.difference(bars.index)
-        if len(gaps) and (expected>gaps[-1]).sum()>=600:
+        if len(gaps) and (expected>gaps[-1]).sum()>=minimum:
             expected=expected[expected>gaps[-1]]
             bars=bars.loc[expected[0]:]
             status="truncated_gap"
-        result=data.validate(bars,expected)
+        result=validated_history(bars,expected,minimum)
     result.attrs.update(history_status=status,requested_start=start,
                         history_from=str(result.index[0].date()),history_through=str(result.index[-1].date()),
                         history_bars=len(result))
     return result
 
 
-def load(market,symbol,now):
+def load(market,symbol,now,*,minimum=600):
+    opts={} if minimum==600 else {'minimum':minimum}
     market=market_for_symbol(market,symbol)
     if market.source in VENUES.values():
         venue,pair=symbol.split(":",1)
-        return venue_history(venue,pair,now)
+        return venue_history(venue,pair,now,**opts)
     if market.name=="BIST":
         try:
-            return equities_long(symbol,market,now)
+            return equities_long(symbol,market,now,**opts)
         except (BistHistoryError,InsufficientEquityHistory):
             raise
         except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
             # A long-range transport/empty response may work with six years.
             # Apply the same BIST integrity checks on the shorter request.
             try:
-                result=equities_long(symbol,market,now,start=(now-timedelta(days=2192)).date().isoformat())
+                result=equities_long(symbol,market,now,start=(now-timedelta(days=2192)).date().isoformat(),**opts)
             except (BistHistoryError,InsufficientEquityHistory):
                 raise
             except Exception as fallback:
@@ -367,7 +380,7 @@ def load(market,symbol,now):
             result.attrs["history_status"]+=":shorter_request"
             return result
     try:
-        return coinbase_long(symbol,now) if market.source=="coinbase" else equities_long(symbol,market,now)
+        return coinbase_long(symbol,now,**opts) if market.source=="coinbase" else equities_long(symbol,market,now,**opts)
     except (OSError,ValueError,TypeError,KeyError,RuntimeError) as exc:
         # Same-source legacy fallback only, separately labelled. Frozen PAPER
         # data remains anchored to its original source and checksum.
