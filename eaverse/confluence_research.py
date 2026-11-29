@@ -33,7 +33,7 @@ FAMILIES = combo.BANK + combo.LEGACY
 CURATED = (("bank:supertrend","bank:rsi"), ("bank:wavetrend","bank:stochastic_rsi"),
            ("bank:ichimoku","bank:cmf","bank:adx"), ("bank:bollinger","bank:cci","bank:rsi"),
            tuple("bank:"+x for x in bank.REQUESTED), ("legacy:obv","bank:macd","bank:mfi"))
-LANES = ("foundation", "curated", "indicator_roles", "protective", "single", "pair", "higher", "stack_settings", "settings")
+LANES = ("foundation", "curated", "indicator_roles", "protective", "multi_frame", "single", "pair", "higher", "stack_settings", "settings")
 MIN_BARS = 120
 POLICY = {**foundry.POLICY, "version": VERSION,
           "role_semantics": "directional_trend_trigger_confirmation_persistent_exit_v1",
@@ -194,6 +194,7 @@ def total(lane):
             "curated":len(CURATED)*len(DIRECTIONS)*len(CONFIRM)*len(ENTRIES)*len(VOLUME)*3,
             "indicator_roles":len(ROLE_PAIRS)*(len(FAMILIES)-1)*len(DIRECTIONS)*len(VOLUME)*3*len(ROLE_EXIT),
             "protective":len(PROTECTIVE_BASES)*len(PROTECTIVE_VARIANTS),
+            "multi_frame":len(FAMILIES)**2*len(DIRECTIONS)*3,
             "pair":math.comb(len(FAMILIES),2)*variants,
             "higher":sum(higher_counts())*variants,"stack_settings":len(STACKS)*len(DIRECTIONS)*len(ENTRIES)*len(VOLUME),
             "settings":None}[lane]
@@ -233,6 +234,17 @@ def plan(asset,frame,lane,rank):
         # Explicit trend and entry trigger; neither needs an EMA anchor.
         role_fields={"trend_rule":confirmation_rule(trend,rng,frame,"state"),
                      "trigger_rule":confirmation_rule(trigger,rng,frame,trigger_mode)}
+    elif lane=="multi_frame":
+        # Ordered roles matter: higher-frame gate vs lower-frame confirmation.
+        cycle,offset=divmod(rank,len(FAMILIES)**2)
+        diagonal,high=divmod(offset,len(FAMILIES))
+        low=(high+diagonal)%len(FAMILIES)
+        direction=DIRECTIONS[(cycle+offset)%len(DIRECTIONS)]
+        mode=("state","cross","recovery")[cycle//len(DIRECTIONS)]
+        entry="state";volume=None;names=(FAMILIES[low],)
+        higher_frame="1w" if frame=="1d" else "1mo"
+        role_fields={"higher_rule":confirmation_rule(FAMILIES[high],rng,higher_frame,"state"),
+                     "higher_frame":higher_frame}
     elif lane in ("curated","single","pair","higher"):
         # Enumerate each family/subset before advancing to the next setting.
         subsets=len(CURATED) if lane=="curated" else len(FAMILIES) if lane=="single" else math.comb(len(FAMILIES),2) if lane=="pair" else sum(higher_counts())
@@ -314,6 +326,12 @@ def warmup(spec):
         for direction in ("bull","bear"):
             value=r[direction]
             warm=max(warm,bank.warmup(value) if r["family"].startswith("bank:") else foundry.warmup({"rules":[value],"risk":{"atr_window":1}}))
+    if spec.get("higher_rule"):
+        r=spec["higher_rule"]
+        high_warm=max(bank.warmup(r[k]) if r["family"].startswith("bank:") else
+                      foundry.warmup({"rules":[r[k]],"risk":{"atr_window":1}})
+                      for k in ("bull","bear"))
+        warm=max(warm,(high_warm+2)*(7 if spec["frame"]=="1d" else 5))
     if spec["context"]!="off": warm=max(warm,21*(7 if spec["frame"]=="1d" else 5)+2)
     return max(warm,spec["risk"]["atr_window"]+3)+max(spec["trigger_window"],spec["confirmation_window"])
 
@@ -347,6 +365,24 @@ def rule_pair(current,r):
             flag,valid=combo.rule_signal(current,{"family":r["family"],"rule":value})
         flags.append(flag&valid);valids.append(valid)
     return flags[0],flags[1],valids[0]&valids[1]
+
+
+def higher_rule_pair(daily,current,frame,rule):
+    """Only previous calendar period's OHLCV and flags, never partial bars."""
+    freq="W-SUN" if frame=="1d" else "M"
+    grouped=daily.groupby(daily.index.to_period(freq))
+    high=grouped.agg({"open":"first","high":"max","low":"min","close":"last","volume":"sum"}).iloc[1:]
+    periods=high.index
+    high.index=periods.to_timestamp(how="end").normalize()
+    if high.empty:
+        return tuple(pd.Series(False,index=current.index) for _ in range(3))
+    flags=rule_pair(high,rule)
+    def map_previous(flag):
+        # Shift the label, rather than forward-fill gaps or partial periods.
+        series=pd.Series(flag.to_numpy(),index=periods+1)
+        return pd.Series(series.reindex(current.index.to_period(freq)).fillna(False).to_numpy(dtype=bool),
+                         index=current.index)
+    return tuple(map_previous(flag) for flag in flags)
 
 
 def vote(flags,rules,logic,index):
@@ -404,6 +440,11 @@ def targets(daily,spec):
     volume_ok=confirmed(volume_ok)
     long_confirm=vote([confirmed(x[0]) for x in pairs],spec["rules"],spec["logic"],current.index)
     short_confirm=vote([confirmed(x[1]) for x in pairs],spec["rules"],spec["logic"],current.index)
+    if spec.get("higher_rule"):
+        high_bull,high_bear,high_valid=higher_rule_pair(daily,current,spec["frame"],spec["higher_rule"])
+        valid &= high_valid
+        long_confirm &= high_bull
+        short_confirm &= high_bear
     if spec["context"]!="off":
         higher=higher_score(daily,current,spec["frame"])
         valid &= higher.notna()
@@ -501,6 +542,7 @@ def run_asset(db,asset,market,bars,deadline=None):
             elif lane=="curated": budget=len(CURATED) if frame=="1d" and pos==0 else 2
             elif lane=="indicator_roles": budget=len(ROLE_PRIORITY) if frame=="1d" and pos==0 else 2
             elif lane=="protective": budget=8 if frame=="1d" else 2
+            elif lane=="multi_frame": budget=3 if frame=="1d" else 2
             elif lane=="single": budget=len(bank.REQUESTED) if frame=="1d" and pos==0 else 2
             elif lane=="pair": budget=4 if frame=="1d" and pos==0 else 2
             else: budget=1

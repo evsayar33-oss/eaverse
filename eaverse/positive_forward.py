@@ -32,6 +32,7 @@ FAILED=PREFIX+"failed"
 INSUFFICIENT=PREFIX+"insufficient"
 EXCLUDED=PREFIX+"excluded"
 WAITING=(QUEUED,PREFIX+"waiting_source",PREFIX+"waiting_history",PREFIX+"waiting_calendar")
+PRE_MULTIFRAME_EXECUTOR_HASH="696034cdd315fb109202a960bf3e9e6f5efd9edffd23bd0c27f7362f84bdb383"
 TARGET=90
 MAX_TARGET=270
 SCHEMA="""
@@ -140,6 +141,16 @@ def executor_hash():
                            inspect.getsource(known_risk)+VERSION+str((TARGET,MAX_TARGET))).encode()).hexdigest()
 
 
+def executor_compatible(row,state):
+    if state["executor_sha256"]==executor_hash():
+        return True
+    # The old byte-exact executor is compatible only for previously supported
+    # specifications; new higher-frame rules must carry a new registration.
+    if state["executor_sha256"]!=PRE_MULTIFRAME_EXECUTOR_HASH:
+        return False
+    return not native.verify_record(json.loads(row["record"])).get("higher_rule")
+
+
 def prepare(row,bars,market,dates,cutoffs):
     if row["source"]!=market.source:
         raise native.Waiting("waiting_source","exact original venue/provider unavailable")
@@ -216,7 +227,7 @@ def freeze_result(db,row,state,status,reason,now):
 
 def advance(db,row,bars,market,dates,cutoffs,now):
     state=json.loads(row["forward"])
-    if state["executor_sha256"]!=executor_hash() or state["source"]!=market.source or state["cost_bps"]!=market.cost_bps:
+    if not executor_compatible(row,state) or state["source"]!=market.source or state["cost_bps"]!=market.cost_bps:
         raise ValueError("frozen prospective executor/source/cost changed")
     base=bars.loc[state["data_start"]:]
     previous=base.loc[:state["data_through"]]
@@ -272,7 +283,7 @@ def promote(db,row,bars,market,dates,cutoffs,now):
     if (proof.get("status")!=POSITIVE or proof.get("state")!=state or state.get("observed_bars")!=state.get("target_bars") or
         state.get("observed_bars",0)<TARGET or metrics.get("status")!="evaluated"):
         raise ValueError("sealed prospective completion not reproduced")
-    if (state["executor_sha256"]!=executor_hash() or state["source"]!=market.source or state["cost_bps"]!=market.cost_bps or
+    if (not executor_compatible(row,state) or state["source"]!=market.source or state["cost_bps"]!=market.cost_bps or
         metrics.get("net",0)<=0 or (native.entries(metrics) or 0)<state["required_entries"] or
         recovery_risk.reason(metrics,state["recovery_limit_days"])):
         raise ValueError("prospective acceptance evidence unavailable")

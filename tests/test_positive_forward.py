@@ -139,6 +139,26 @@ class PositiveForwardTests(unittest.TestCase):
         self.assertEqual(r["outcomes"],{native.ACTIVE:1})
         self.assertGreater(json.loads(candidate(self.db)["forward"])["observed_bars"],0)
 
+    def test_pre_multiframe_conditional_adapter_compatible(self):
+        seed(self.db,coverage.VERSION,COVERAGE,A,self.bars)
+        native.harvest(self.db);native.run(self.db,{A:self.bars},{A:M},{},{},self.now)
+        state=json.loads(candidate(self.db)["forward"])
+        state["adapter_sha256"]=native.PRE_MULTIFRAME_ADAPTER_HASH
+        self.db.execute("UPDATE native_paper_candidates SET forward=?",(json.dumps(state),))
+        more=frame(1620);r=native.run(self.db,{A:more},{A:M},{},{},now_for(more))
+        self.assertEqual(r["outcomes"],{native.ACTIVE:1})
+        self.assertGreater(json.loads(candidate(self.db)["forward"])["observed_bars"],0)
+
+    def test_existing_positive_forward_executor_compatible(self):
+        self.register_low()
+        state=json.loads(candidate(self.db)["forward"])
+        state["executor_sha256"]=pf.PRE_MULTIFRAME_EXECUTOR_HASH
+        self.db.execute("UPDATE native_paper_candidates SET forward=?",(json.dumps(state),))
+        self.assertTrue(pf.executor_compatible(candidate(self.db),state))
+        more=frame(1620)
+        self.assertEqual(pf.run(self.db,{A:more},{A:M},{},{},now_for(more),10),{pf.ACTIVE:1})
+        self.assertGreater(json.loads(candidate(self.db)["forward"])["observed_bars"],0)
+
     def test_short_exact_source_can_preregister_when_full_history_unavailable(self):
         self.route()
         b=self.bars.iloc[-100:]
