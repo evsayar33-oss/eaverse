@@ -149,6 +149,18 @@ class PositiveForwardTests(unittest.TestCase):
         self.assertEqual(r["outcomes"],{native.ACTIVE:1})
         self.assertGreater(json.loads(candidate(self.db)["forward"])["observed_bars"],0)
 
+    def test_pre_exact_catalog_adapter_and_executor_compatible(self):
+        seed(self.db,coverage.VERSION,COVERAGE,A,self.bars)
+        native.harvest(self.db);native.run(self.db,{A:self.bars},{A:M},{},{},self.now)
+        state=json.loads(candidate(self.db)["forward"])
+        state["adapter_sha256"]=native.PRE_EXACT_CATALOG_ADAPTER_HASH
+        self.db.execute("UPDATE native_paper_candidates SET forward=?",(json.dumps(state),))
+        more=frame(1620)
+        result=native.run(self.db,{A:more},{A:M},{},{},now_for(more))
+        self.assertEqual(result["outcomes"],{native.ACTIVE:1})
+        self.assertGreater(json.loads(candidate(self.db)["forward"])["observed_bars"],0)
+        self.assertTrue(pf.executor_compatible(candidate(self.db),{"executor_sha256":pf.PRE_EXACT_CATALOG_EXECUTOR_HASH}))
+
     def test_existing_positive_forward_executor_compatible(self):
         self.register_low()
         state=json.loads(candidate(self.db)["forward"])

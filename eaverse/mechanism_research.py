@@ -28,9 +28,19 @@ METHODS={
     "breakout_retest":(.1,.25,.5,1.),
     "range_expansion":(1.2,1.5,2.,2.5),
 }
-NAMES=tuple(METHODS)
+NAMES=tuple(METHODS)  # frozen original cursor mapping
+EXPANDED={
+    "parkinson_compression":(.55,.7,.85,1.),
+    "dollar_volume_shock":(1.,1.5,2.,3.),
+    "percentile_cross":(.1,.2,.3,.4),
+    "weighted_cost_reclaim":(.25,.5,1.,1.5),
+    "return_acceleration":(.25,.5,1.,1.5),
+    "gap_continuation":(.25,.5,1.,1.5),
+}
+EXPANDED_NAMES=tuple(EXPANDED)
+METHODS.update(EXPANDED)
 DIRECTIONS=("long_short","long","short")
-LANES=("base","synthesis","indicator","higher","adaptive")
+LANES=("base","synthesis","indicator","higher","adaptive","math_base","math_pair","math_indicator","adaptive_exposure")
 POLICY={**foundry.POLICY,"version":VERSION,"mechanism_semantics":"closed-bar_past-baseline_role-synthesis-v1",
         "learning":"discovery_only_frozen_parent_and_mutation_no_validation_feedback",
         "path":"compounded_calendar_week_returns"}
@@ -116,6 +126,40 @@ def flags(b,rule):
         z=divide(tr,tr.shift().rolling(n).median())
         bull=(z>=k)&(clv>.5)&(c>c.shift());bear=(z>=k)&(clv<-.5)&(c<c.shift())
         valid=z.notna()&clv.notna()&c.shift().notna()
+    elif name=="parkinson_compression":
+        vol=np.log(h/l).pow(2)
+        ratio=divide(vol.shift().rolling(max(3,n//2)).mean(),vol.shift().rolling(n).mean())
+        bull=(ratio<=k)&(c>hi);bear=(ratio<=k)&(c<lo);valid=ratio.notna()&hi.notna()&lo.notna()
+    elif name=="dollar_volume_shock":
+        value=np.log((c*v).where(v>0))
+        prior=value.shift();med=prior.rolling(n).median()
+        mad=prior.rolling(n).apply(lambda q:np.median(np.abs(q-np.median(q))),raw=True)
+        shock=divide(value-med,1.4826*mad)
+        bull=(shock>=k)&(clv>.5)&(c>c.shift());bear=(shock>=k)&(clv<-.5)&(c<c.shift())
+        valid=shock.notna()&clv.notna()&c.shift().notna()
+    elif name=="percentile_cross":
+        # Compare current close with an entirely prior range quantile.
+        low=c.shift().rolling(n).quantile(k);high=c.shift().rolling(n).quantile(1-k)
+        bull=(c>low)&(c.shift()<=low.shift());bear=(c<high)&(c.shift()>=high.shift())
+        valid=low.notna()&high.notna()&low.shift().notna()&high.shift().notna()
+    elif name=="weighted_cost_reclaim":
+        # Recent bars have linearly greater weight. This is an OHLCV proxy,
+        # not a broker's actual acquisition cost.
+        weights=np.arange(1,n+1,dtype=float)
+        f=lambda x:x.shift().rolling(n).apply(lambda a:np.dot(a,weights),raw=True)
+        basis=divide(f((h+l+c)/3*v),f(v));spread=divide(c-basis,atr)
+        bull=(spread>=k)&(spread.shift()<0);bear=(spread<=-k)&(spread.shift()>0)
+        valid=spread.notna()&spread.shift().notna()
+    elif name=="return_acceleration":
+        half=max(3,n//2);recent=np.log(c/c.shift(half))
+        previous=recent.shift(half)
+        scale=r.shift().rolling(n).std()*math.sqrt(half)
+        change=divide(recent-previous,scale)
+        bull=(change>k)&(recent>0);bear=(change<-k)&(recent<0);valid=change.notna()
+    elif name=="gap_continuation":
+        gap=divide(o-c.shift(),atr)
+        bull=(gap>=k)&(c>=o)&(clv>.25);bear=(gap<=-k)&(c<=o)&(clv<-.25)
+        valid=gap.notna()&clv.notna()
     else:raise ValueError("unknown mechanism")
     valid=valid.fillna(False)
     return bull.fillna(False)&valid,bear.fillna(False)&valid,valid
@@ -164,6 +208,38 @@ def synthesis(asset,frame,position,lane="synthesis"):
     if lane!="indicator" and variant%3==2:
         s["indicators"]=[roles.confirmation_rule(rng.choice(roles.FAMILIES),rng,frame,"state",True)]
     s["hold"]=rng.choice((5,10,20,40));s["exit"]=rng.choice(("opposite","decay","fixed"))
+    return s
+
+
+def original_execution_spec(spec):
+    return "adaptive_exposure" not in spec and all(r.get("name") in NAMES for r in spec.get("rules",[]))
+
+
+def expanded_plan(asset,frame,lane,position):
+    """Separate lanes do not remap any previous research identity."""
+    rng=random.Random(research.digest([VERSION,"expanded-v1",asset,frame,lane,position]))
+    if lane=="math_pair":
+        pairs=tuple((a,b) for a in EXPANDED_NAMES for b in NAMES)+tuple(itertools.combinations(EXPANDED_NAMES,2))
+        cycle,i=divmod(position,len(pairs));names=pairs[i]
+        indicator=None
+    elif lane=="math_indicator":
+        pairs=tuple(itertools.product(EXPANDED_NAMES,roles.FAMILIES))
+        cycle,i=divmod(position,len(pairs));name,indicator=pairs[i];names=(name,)
+    else:
+        cycle,i=divmod(position,len(EXPANDED_NAMES));names=(EXPANDED_NAMES[i],);indicator=None
+    s=base_spec(frame,position)
+    windows=(10,14,20,30,50,80) if frame=="1d" else (10,14,20,30,40)
+    s["rules"]=[rule(n,windows[(cycle//12)%len(windows)],(cycle//3)%4) for n in names]
+    s["direction"]=DIRECTIONS[cycle%3]
+    if len(names)>1:s["logic"]=("all","any","sequence","majority")[(cycle//3)%4]
+    if indicator:s["indicators"]=[roles.confirmation_rule(indicator,rng,frame,"state",cycle>0)]
+    if lane=="adaptive_exposure":
+        s["adaptive_exposure"]={"window":rng.choice((10,20,30)),"baseline":rng.choice((30,60,90)),
+                               "cap":rng.choice((.5,.75,1.)),"floor":.25}
+        s["regime"]=rng.choice(("any","trend","range","low_vol","high_vol"))
+        s["risk"].update(stop=rng.choice((1.,1.5,2.,3.)),tp=rng.choice((None,2.,3.,4.)),
+                         trail=rng.choice((1.,2.,3.)),staged=rng.choice((True,False)))
+        s["hold"]=rng.choice((5,10,20))
     return s
 
 
@@ -232,6 +308,8 @@ def warmup(spec):
         vals.append(roles.bank.warmup(val) if r["family"].startswith("bank:") else
                     foundry.warmup({"rules":[val],"risk":{"atr_window":1}}))
     if spec["volume_ratio"] is not None or spec["regime"]!="any":vals.append(45)
+    if "adaptive_exposure" in spec:
+        a=spec["adaptive_exposure"];vals.append(a["window"]+a["baseline"]+5)
     return max(vals)+spec["timing"]
 
 
@@ -276,7 +354,15 @@ def targets(daily,spec):
         elif up and spec["direction"]!="short":position=1;age=0
         elif dn and spec["direction"]!="long":position=-1;age=0
         path.append(position*spec["size"])
-    return b,pd.Series(path,index=b.index,dtype=float),valid
+    target=pd.Series(path,index=b.index,dtype=float)
+    if "adaptive_exposure" in spec:
+        a=spec["adaptive_exposure"]
+        vol=np.log(b.close).diff().rolling(a["window"]).std()
+        baseline=vol.shift().rolling(a["baseline"]).median()
+        scale=divide(baseline,vol).clip(a["floor"],a["cap"])
+        valid=valid&scale.notna()
+        target=(target*scale).where(valid,0.)
+    return b,target,valid
 
 
 def execute(b,target,start,stop,spec,cost):
@@ -323,6 +409,8 @@ def run_asset(db,asset,market,bars,deadline=None):
                     spec=json.loads(frozen["spec"]);parent=frozen["parent_id"];mutation=frozen["mutation"]
                 elif lane=="adaptive":
                     spec,parent,mutation=adaptive_plan(db,asset,frame,rank)
+                elif lane.startswith("math_") or lane=="adaptive_exposure":
+                    spec=expanded_plan(asset,frame,lane,rank);parent=None;mutation=lane
                 else:
                     spec=base_spec(frame,rank) if lane=="base" else synthesis(asset,frame,rank,lane)
                     parent=None;mutation=lane
@@ -338,10 +426,12 @@ def summary(db):
     exists=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mechanism_plan'").fetchone()
     rows=[{"market":r[0],"frame":r[1],"assets":r[2],"tests":r[3]} for r in db.execute(
       "SELECT substr(asset,1,instr(asset,':')-1),substr(family,11,2),count(DISTINCT asset),count(*) FROM attempts WHERE version=? GROUP BY 1,2",(VERSION,))]
-    return {"version":VERSION,"families":list(NAMES),"tests":sum(x["tests"] for x in rows),"by_market_frame":rows,
+    return {"version":VERSION,"families":list(NAMES)+list(EXPANDED_NAMES),"tests":sum(x["tests"] for x in rows),"by_market_frame":rows,
             "catalog":{"mechanism_pairs":math.comb(len(NAMES),2),"mechanism_indicator_pairs":len(NAMES)*len(roles.FAMILIES),
                        "higher_mechanism_subsets":2**len(NAMES)-1-len(NAMES)-math.comb(len(NAMES),2),
-                       "base_daily":len(NAMES)*12*6,"base_weekly":len(NAMES)*12*5},
+                       "base_daily":len(NAMES)*12*6,"base_weekly":len(NAMES)*12*5,
+                       "expanded_families":len(EXPANDED_NAMES),"expanded_mechanism_pairs":len(EXPANDED_NAMES)*len(NAMES)+math.comb(len(EXPANDED_NAMES),2),
+                       "expanded_indicator_pairs":len(EXPANDED_NAMES)*len(roles.FAMILIES)},
             "adaptive_mutations":[{"reason":r[0],"status":r[1],"count":r[2]} for r in db.execute(
               "SELECT mutation,status,count(*) FROM mechanism_plan WHERE lane='adaptive' GROUP BY 1,2")] if exists else [],
             "pending":db.execute("SELECT count(*) FROM mechanism_plan WHERE status LIKE 'blocked_%'").fetchone()[0] if exists else 0}

@@ -121,7 +121,7 @@ class AdaptiveMechanisms(unittest.TestCase):
             row=self.db.execute("SELECT * FROM short_history_trials LIMIT 1").fetchone()
             state=json.loads(row["state"])
             self.assertEqual(state["observed_bars"],0)
-            state["executor_sha256"]=sh.PRE_MULTIFRAME_EXECUTOR_HASH
+            state["executor_sha256"]=sh.PRE_EXACT_CATALOG_EXECUTOR_HASH
             self.db.execute("UPDATE short_history_trials SET state=? WHERE id=?",(json.dumps(state),row["id"]))
             new=self.bars.iloc[:45]
             sh.observe(self.db,self.asset,self.market,new,now+timedelta(days=5))
