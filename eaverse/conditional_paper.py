@@ -23,7 +23,7 @@ from functools import lru_cache
 import numpy as np
 import pandas as pd
 
-from . import (combination_research as combo, coverage, data, events, foundry,
+from . import (combination_research as combo, coverage, data, events, evidence_policy, foundry,
                indicator_bank, indicator_research as indicator, research, recovery_risk, surface, universe)
 
 VERSION = "conditional-native-paper-v2"
@@ -637,9 +637,14 @@ def advance(db,row,bars,market,dates,cutoffs,now):
         state.update(metrics=metrics,first_observed=str(current.index[first].date()),
                      observed_through=str(current.index[stop-1].date()),
                      provisional=observed<FORWARD_BARS)
-        risk_reason=recovery_risk.reason(metrics)
+        entry_count=entries(metrics) or 0
+        required_entries=evidence_policy.minimum_forward_entries(spec["frame"])
+        recovery_limit=evidence_policy.recovery_limit_days(row["asset"],spec["frame"])
+        risk_reason=recovery_risk.reason(metrics,recovery_limit)
+        state.update(required_entries=required_entries,evidence_grade=evidence_policy.grade(entry_count,required_entries),
+                     recovery_limit_days=recovery_limit)
         if risk_reason in ("capital_ruin","recovery_time_exceeded") or observed==FORWARD_BARS:
-            passed=observed==FORWARD_BARS and metrics["status"]=="evaluated" and metrics["net"]>0 and risk_reason is None and (entries(metrics) or 0)>=MIN_ENTRIES
+            passed=observed==FORWARD_BARS and metrics["status"]=="evaluated" and metrics["net"]>0 and risk_reason is None and entry_count>=required_entries
             status="conditional_completed_positive" if passed else "conditional_completed_failed"
             state["conditional_gate_pass"]=passed
             state["forward_validation_complete"]=True
@@ -771,6 +776,8 @@ def summary(db):
              "registered":f.get("registered_date"),"observed_bars":f.get("observed_bars"),
              "target_bars":f.get("target_bars"),"forward_net":f.get("metrics",{}).get("net"),
              "forward_drawdown":f.get("metrics",{}).get("drawdown"),"provisional":f.get("provisional"),
+             "forward_entries":entries(f.get("metrics",{})),"required_entries":f.get("required_entries"),
+             "evidence_grade":f.get("evidence_grade"),"recovery_limit_days":f.get("recovery_limit_days"),
              "conditional_only":True})
     decisions=[]
     for r in db.execute("""SELECT version,asset,id,asof,status,reason,initial FROM native_paper_candidates
