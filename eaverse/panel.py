@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-from . import archive, checkpoint, combination_focus, combination_research, confluence_research, mechanism_research, short_history, conditional_paper, coverage, foundry, indicator_research, paper_admission, research as research_engine
+from . import archive, checkpoint, combination_focus, combination_research, confluence_research, mechanism_research, short_history, positive_forward, conditional_paper, coverage, foundry, indicator_research, paper_admission, research as research_engine
 from .delivery import gh
 
 
@@ -31,6 +31,27 @@ def panel_assets(release):
          if item.get("state", "uploaded") == "uploaded" and ASSET.fullmatch(item["name"])),
         key=lambda item: item["name"], reverse=True,
     )
+
+
+def short_monitor_summary(db):
+    """Publish all active short-history experiments, with bounded old results."""
+    current=short_history.summary(db)
+    if not current.get("trials"):return current
+    rows=[]
+    query="""SELECT * FROM short_history_trials WHERE status IN ('observing','integrity_hold')
+             UNION ALL SELECT * FROM (SELECT * FROM short_history_trials WHERE status NOT IN ('observing','integrity_hold')
+                                      ORDER BY checked DESC LIMIT 500)"""
+    for r in db.execute(query):
+        s=json.loads(r["state"]);spec=json.loads(r["spec"]);m=s.get("metrics") or {}
+        rows.append({"asset":r["asset"],"id":r["id"],"source":s["source"],"method":" + ".join(x["name"] for x in spec["rules"]),
+                     "frame":spec.get("frame"),"direction":spec.get("direction"),"status":r["status"],"reason":r["reason"],
+                     "registered":s["registered_date"],"observed_bars":s["observed_bars"],"target_bars":s["target_bars"],
+                     "forward_net":m.get("net"),"forward_entries":m.get("entries"),"required_entries":s.get("required_entries"),
+                     "forward_drawdown":m.get("drawdown"),"forward_recovery_days":m.get("max_recovery_days"),
+                     "observed_through":s.get("observed_through"),"last_checked":r["checked"],"strategy":spec,
+                     "research_only":True})
+    current["records"]=rows
+    return current
 
 
 def projection(db_path, report, run_url):
@@ -61,7 +82,8 @@ def projection(db_path, report, run_url):
         }
         research["mechanism_research"]=mechanism_research.summary(db)
         research["new_mechanism_trials"]=report.get("new_mechanism_trials")
-        research["short_history"]=short_history.summary(db)
+        research["short_history"]=short_monitor_summary(db)
+        research["positive_forward"]=report.get("positive_forward") or positive_forward.summary(db)
         research["role_confluence"] = confluence_research.summary(db)
         research["new_role_confluence_trials"] = report.get("new_role_confluence_trials")
         research["markets"] = report.get("markets",{})
@@ -117,6 +139,12 @@ def publish(db, report_path):
     report = json.loads(Path(report_path).read_text())
     payload = projection(db, report, os.environ["EAVERSE_EVIDENCE_URL"])
     encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+    if len(encoded)>MAX_BYTES:
+        secondary=payload["research"].get("conditional_paper",{})
+        secondary["decisions_omitted_for_size"]=len(secondary.get("decisions",[]))
+        secondary["decisions"]=[]
+        payload["research"]["combination_coverage"]=[]
+        encoded=json.dumps(payload,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
     digest = hashlib.sha256(encoded).hexdigest()
     name = f"paper-panel-{int(os.environ['GITHUB_RUN_NUMBER']):012}-{int(os.environ['GITHUB_RUN_ATTEMPT']):04}-{digest}.json"
     if len(encoded) > MAX_BYTES:

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import capacity_policy, cohort, combination_focus, combination_research, confluence_research, conditional_paper, coverage, cross_asset_research, data, events, foundry, history_sources, indicator_research, mechanism_research, short_history, model_research, paper_admission, paper_archive, qualification, reference, research, universe
+from . import capacity_policy, cohort, combination_focus, combination_research, confluence_research, conditional_paper, coverage, cross_asset_research, data, events, foundry, history_sources, indicator_research, mechanism_research, short_history, positive_forward, model_research, paper_admission, paper_archive, qualification, reference, research, universe
 
 
 SCHEMA = """
@@ -95,6 +95,7 @@ def connect(path):
     db.executescript(confluence_research.SCHEMA)
     db.executescript(mechanism_research.SCHEMA)
     db.executescript(short_history.SCHEMA)
+    db.executescript(positive_forward.SCHEMA)
     return db
 
 
@@ -372,9 +373,11 @@ def fetch_bars(market, symbol, now):
         return None, f"{type(exc).__name__}: {exc}"[:300]
 
 
-def process_native_backlog(db,market_names,aligned_panel,aligned_markets,dates,cutoffs,now,seconds=conditional_paper.BACKLOG_SECONDS):
+def process_native_backlog(db,market_names,aligned_panel,aligned_markets,dates,cutoffs,now,seconds=conditional_paper.BACKLOG_SECONDS,*,short_panel=None,short_markets=None):
     """Separate data-only lane; one download per asset for all candidate strategies."""
     started=time.monotonic()
+    short_panel={} if short_panel is None else short_panel
+    short_markets={} if short_markets is None else short_markets
     fetch_deadline=started+seconds/3
     markets={m.name:m for m in data.MARKETS if m.name in market_names}
     queues=[]
@@ -383,13 +386,13 @@ def process_native_backlog(db,market_names,aligned_panel,aligned_markets,dates,c
         # Interleave active observations and new work; neither can monopolize data.
         ordered=[]
         from itertools import zip_longest
-        for a,b,c in zip_longest(active,pending,short_history.priority_assets(db,name,now.date())):
-            for symbol in (a,b,c):
+        for a,b,c,d in zip_longest(active,pending,short_history.priority_assets(db,name,now.date()),positive_forward.priority_assets(db,name,now.date())):
+            for symbol in (a,b,c,d):
                 if symbol and symbol not in ordered:
                     ordered.append(symbol)
         # Materialize while this market/name is bound. A deferred generator
         # would capture the final market and send other symbols to its provider.
-        queues.append(iter([(market,symbol) for symbol in ordered if f"{name}:{symbol}" not in aligned_panel]))
+        queues.append(iter([(market,symbol) for symbol in ordered if f"{name}:{symbol}" not in aligned_panel and f"{name}:{symbol}" not in short_panel]))
     scheduled=[]
     while queues:
         remaining=[]
@@ -410,18 +413,28 @@ def process_native_backlog(db,market_names,aligned_panel,aligned_markets,dates,c
             if error:
                 conditional_paper.observe_unavailable(db,asset,error,now)
                 short_history.note_unavailable(db,asset,error,now)
+                positive_forward.note_unavailable(db,asset,error,now)
                 failed+=1
             else:
                 short_history.observe(db,asset,m,bars,now)
                 if len(bars)>=600:
                     aligned_panel[asset]=bars;aligned_markets[asset]=m
                 else:
+                    short_panel[asset]=bars;short_markets[asset]=m
                     short_history.record_coverage(db,asset,m,bars,now)
                     conditional_paper.observe_unavailable(db,asset,"fewer than 600 completed bars; prospective research",now)
                 fetched+=1
+    remaining=max(1,seconds-(time.monotonic()-started))
+    eligible=(positive_forward.ACTIVE,positive_forward.HOLD,positive_forward.POSITIVE,*positive_forward.WAITING)
+    evidence_due=db.execute("SELECT 1 FROM native_paper_candidates WHERE status IN ("+",".join("?" for _ in eligible)+") LIMIT 1",eligible).fetchone()
     result=conditional_paper.run(db,aligned_panel,aligned_markets,dates,cutoffs,now,
-                                 seconds=max(1,seconds-(time.monotonic()-started)))
-    return {**result,"data_only_fetched":fetched,"data_only_unavailable":failed,
+                                 seconds=remaining*.67 if evidence_due else remaining)
+    new_handoffs=positive_forward.seed(db,now)
+    # Reserve a time slice independent of ordinary candidate backlog; no
+    # permanent candidate quota. The same source fetch feeds all strategies.
+    forward_result=positive_forward.run(db,{**aligned_panel,**short_panel},{**aligned_markets,**short_markets},
+                  dates,cutoffs,now,seconds=max(1,seconds-(time.monotonic()-started)))
+    return {**result,"forward_research_handoffs":new_handoffs,"forward_research_outcomes":forward_result,"data_only_fetched":fetched,"data_only_unavailable":failed,
             "data_only_remaining":max(0,len(scheduled)-fetched-failed)}
  
  
@@ -521,6 +534,8 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
     daily_records = []
     aligned_panel = {}
     aligned_markets = {}
+    short_panel = {}
+    short_markets = {}
     # Interleave providers and give active PAPER rows the first slots on their market.
     scheduled = []
     while queues:
@@ -573,6 +588,7 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
             if asset==focus_asset:
                 focus_data=(market,bars,failure)
             if failure is None and len(bars)<600:
+                short_panel[asset]=bars;short_markets[asset]=market
                 with db:
                     observation=short_history.observe(db,asset,market,bars,now)
                     short_history.record_coverage(db,asset,market,bars,now)
@@ -717,6 +733,7 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
                     universe.record(db, market.name, symbol, now, status)
                     conditional_paper.observe_unavailable(db,asset,failure,now)
                     short_history.note_unavailable(db,asset,failure,now)
+                    positive_forward.note_unavailable(db,asset,failure,now)
                     if tracked:
                         db.execute("INSERT OR REPLACE INTO paper_data_issues VALUES (?,?)", (asset, failure))
                     if tracked or symbol in market.symbols:
@@ -796,6 +813,7 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
         report["paper_admission"]={**paper_admission.summary(db),"recovered_nominations":recovered_nominations,
                                    "new_nominations":new_nominations,"archive_recovery":archive_recovery,"this_run":admissions}
         native_new=conditional_paper.harvest(db)
+        forward_handoffs=positive_forward.seed(db,now)
         if os.getenv("GITHUB_ACTIONS") == "true":
             db.execute("SAVEPOINT native_archive")
             try:
@@ -807,7 +825,7 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
                 db.execute("RELEASE native_archive")
         db.execute("SAVEPOINT conditional_native_cycle")
         try:
-            native_result=process_native_backlog(db,market_names,aligned_panel,aligned_markets,event_dates,calendar_cutoffs,now)
+            native_result=process_native_backlog(db,market_names,aligned_panel,aligned_markets,event_dates,calendar_cutoffs,now,short_panel=short_panel,short_markets=short_markets)
         except Exception as exc:
             db.execute("ROLLBACK TO conditional_native_cycle")
             native_result={"status":"error","error":str(exc)[:220],"checked_this_run":0}
@@ -818,6 +836,9 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
     report["new_coverage_debt_trials"] = db.execute("SELECT COUNT(*) FROM attempts WHERE version=? AND rowid>?", (coverage.VERSION, first_technical)).fetchone()[0]
     report["mechanism_research"]=mechanism_research.summary(db)
     report["short_history"]=short_history.summary(db)
+    report["positive_forward"]=positive_forward.summary(db)
+    report["positive_forward"]["new_handoffs"]=forward_handoffs+native_result.get("forward_research_handoffs",0)
+    report["positive_forward"]["this_run"]=native_result.get("forward_research_outcomes",{})
     report["new_mechanism_trials"]=db.execute("SELECT count(*) FROM attempts WHERE version=? AND rowid>?",(mechanism_research.VERSION,first_technical)).fetchone()[0]
     report["role_confluence"] = confluence_research.summary(db)
     report["new_role_confluence_trials"] = db.execute("SELECT COUNT(*) FROM attempts WHERE version=? AND rowid>?", (confluence_research.VERSION, first_technical)).fetchone()[0]

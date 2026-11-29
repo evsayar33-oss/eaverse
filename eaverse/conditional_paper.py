@@ -30,6 +30,7 @@ VERSION = "conditional-native-paper-v2"
 LEGACY_ADAPTER_HASH = "bf71b0e182624cee748eba5fc73dbb76339be5d87c479ac24d382a22cfbad7fc"
 PRE_HANDOFF_ADAPTER_HASH = "2f5f66d41ccc3c0b7139815dfb8f07bb6d03ec4c98a44a0f51c1f5a1f94423f3"
 PRE_ROLE_ADAPTER_HASH = "f34abc42686c4ba9b465d1b4279df1e34eb0e77e17d10e82535edabde8ce320d"
+PRE_FORWARD_RESEARCH_ADAPTER_HASH = "09116d310cafadc4b121e82be6e575a5256b5ed1efa9cb0dc9b10eb83e3fca6b"
 PRE_MECHANISM_ADAPTER_HASH = "c2096cfc832d62f2da0b2f0f45461987fdc5e0b6583b23bcf51bf5a8e0e0a821"
 ENGINES = (coverage.VERSION, foundry.VERSION, combo.VERSION, indicator.VERSION, roles.VERSION, mechanisms.VERSION)
 POLICIES = {coverage.VERSION:coverage.POLICY,foundry.VERSION:foundry.POLICY,
@@ -274,16 +275,23 @@ def restore_archive(db,path,sha,expected,now):
             if kind not in ("technical","event") or key in seen or len(seen)>=expected:
                 raise ValueError("archive count or identity invalid")
             seen.add(key)
-            if kind!="technical" or row["version"] not in ENGINES:
+            if kind!="technical" or row["version"] not in (*ENGINES,research.VERSION):
                 continue
             prior=db.execute("""SELECT * FROM native_paper_candidates WHERE version=? AND asset=? AND id=?
-                    AND status='awaiting_archive' AND archive=?""",(*key[1:],sha)).fetchone()
+                    AND status IN ('awaiting_archive','forward_research_awaiting_archive') AND archive=?""",(*key[1:],sha)).fetchone()
             if prior is None:
                 continue
             ledger=db.execute("SELECT * FROM attempts WHERE version=? AND asset=? AND id=?",key[1:]).fetchone()
             if not ledger or json.loads(ledger["discovered"]).get("archive")!=sha or any(
                 row[k]!=ledger[k] for k in ("source","snapshot","asof","code")):
                 raise ValueError("archive does not match permanent attempt evidence")
+            if prior["status"]=="forward_research_awaiting_archive":
+                from . import positive_forward
+                positive_forward.restore_record(db,prior,row,now)
+                restored+=1
+                continue
+            if row["version"]==research.VERSION:
+                raise ValueError("unexpected legacy native archive handoff")
             status,reason,train,valid=record_status(row)
             if status=="queued":
                 try:
@@ -298,7 +306,7 @@ def restore_archive(db,path,sha,expected,now):
     if len(seen)!=expected:
         raise ValueError("archive record count mismatch")
     # No missing raw row can be silently called recovered.
-    if db.execute("SELECT 1 FROM native_paper_candidates WHERE archive=? AND status='awaiting_archive'",(sha,)).fetchone():
+    if db.execute("SELECT 1 FROM native_paper_candidates WHERE archive=? AND status IN ('awaiting_archive','forward_research_awaiting_archive')",(sha,)).fetchone():
         raise ValueError("archive lacks expected native candidate")
     db.execute("INSERT OR IGNORE INTO native_paper_archives VALUES (?,?)",(sha,now.isoformat()))
     return restored
@@ -310,7 +318,7 @@ def recover_archives(db,now,seconds=ARCHIVE_SECONDS):
     rows=[dict(r) for r in db.execute("""SELECT h.sha,h.url,h.records,count(*) AS pending
         FROM native_paper_candidates c JOIN history_archives h ON h.sha=c.archive
         LEFT JOIN native_paper_archive_attempts a ON a.sha=h.sha
-        WHERE c.status='awaiting_archive'
+        WHERE c.status IN ('awaiting_archive','forward_research_awaiting_archive')
           AND (a.checked IS NULL OR substr(a.checked,1,10)<?
                OR a.status='recovered' OR (a.status='pending' AND a.error='native archive expanded size cap'))
         GROUP BY h.sha,h.url,h.records ORDER BY min(coalesce(a.checked,'')),pending DESC,h.sha""",
@@ -369,17 +377,17 @@ def complete_event_hash(names,dates,through):
     return research.digest({n:sorted(set(d for d in dates[n] if str(d)[:10]<=through)) for n in names})
 
 
-def prepare(version,spec,bars,market,dates,cutoffs):
+def prepare(version,spec,bars,market,dates,cutoffs,*,minimum_post_warm=120):
     current=bars if spec["frame"]=="1d" else coverage.weekly(bars)
     names=macro_names(version,spec)
     if any(not dates.get(n) or not cutoffs.get(n) for n in names):
         raise Waiting("waiting_calendar","publication calendar unavailable")
     if names:
         current=current.loc[:min(cutoffs[n] for n in names)]
-    if len(current)<120:
-        raise Waiting("waiting_history","fewer than 120 eligible bars")
+    if len(current)<min(120,minimum_post_warm):
+        raise Waiting("waiting_history",f"fewer than {min(120,minimum_post_warm)} eligible bars")
     if version==research.VERSION:
-        if len(current)<600:
+        if minimum_post_warm==120 and len(current)<600:
             raise Waiting("waiting_history","legacy executor requires 600 completed bars")
         warm=200
         target=research.target(current,research.features(current,[spec]),
@@ -418,8 +426,8 @@ def prepare(version,spec,bars,market,dates,cutoffs):
             target=target.where(raw if spec["event_mode"]=="only" else ~raw,0.)
     else:
         raise ValueError("unknown native engine")
-    if len(current)<warm+120:
-        raise Waiting("waiting_history","fewer than 120 eligible bars after native warmup")
+    if len(current)<warm+minimum_post_warm:
+        raise Waiting("waiting_history",f"fewer than {minimum_post_warm} eligible bars after native warmup")
     if not target.index.equals(current.index) or not np.isfinite(target.to_numpy()).all() or target.abs().max()>1+1e-12:
         raise ValueError("invalid native target exposure")
     return current,target,valid,warm,names
@@ -592,6 +600,10 @@ def admit(db,row,bars,market,dates,cutoffs,now):
     if q["reason"]:
         update(db,row,"recheck_rejected",q["reason"],now,q)
         return "recheck_rejected"
+    return register_conditional(db,row,bars,market,dates,now,spec,current,q,names)
+
+
+def register_conditional(db,row,bars,market,dates,now,spec,current,q,names):
     through=str(current.index[-1].date())
     # A long backlog cycle can cross UTC midnight. Use actual admission time,
     # not the cycle's initial time, so an elapsed opening is never backfilled.
@@ -611,7 +623,7 @@ def admit(db,row,bars,market,dates,cutoffs,now):
 def advance(db,row,bars,market,dates,cutoffs,now):
     state=json.loads(row["forward"]);original=json.loads(row["record"])
     spec=verify_record(original);version=row["version"]
-    allowed=(adapter_hash(),) if version==mechanisms.VERSION else (adapter_hash(),PRE_MECHANISM_ADAPTER_HASH) if version==roles.VERSION else (adapter_hash(),LEGACY_ADAPTER_HASH,PRE_HANDOFF_ADAPTER_HASH,PRE_ROLE_ADAPTER_HASH,PRE_MECHANISM_ADAPTER_HASH)
+    allowed=(adapter_hash(),PRE_FORWARD_RESEARCH_ADAPTER_HASH) if version==mechanisms.VERSION else (adapter_hash(),PRE_MECHANISM_ADAPTER_HASH,PRE_FORWARD_RESEARCH_ADAPTER_HASH) if version==roles.VERSION else (adapter_hash(),LEGACY_ADAPTER_HASH,PRE_HANDOFF_ADAPTER_HASH,PRE_ROLE_ADAPTER_HASH,PRE_MECHANISM_ADAPTER_HASH,PRE_FORWARD_RESEARCH_ADAPTER_HASH)
     if state["adapter_sha256"] not in allowed or state["source"]!=market.source or state["cost_bps"]!=market.cost_bps:
         raise ValueError("frozen native executor/source/cost changed")
     base=bars.loc[state["data_start"]:]
@@ -704,7 +716,13 @@ def run(db,aligned_panel,aligned_markets,dates,cutoffs,now,seconds=BACKLOG_SECON
             db.execute("ROLLBACK TO native_forward")
             reason=str(exc)[:220]
             state=json.loads(row["forward"] or "{}")
-            if state.get("observed_bars",0)==0 and "frozen native PAPER price prefix" in reason:
+            if (json.loads(row["qualification"] or "{}").get("admission_route")=="positive_prospective_evidence"
+                and "frozen native PAPER price prefix" in reason):
+                # A revision could invalidate the sealed independent proof; do
+                # not silently requalify or overwrite that evidence.
+                update(db,row,"conditional_paused",reason,now)
+                status="conditional_paused"
+            elif state.get("observed_bars",0)==0 and "frozen native PAPER price prefix" in reason:
                 # A zero-observation series can be restarted with fresh data, but
                 # its prior registration is retained and never backdated.
                 db.execute("INSERT OR IGNORE INTO native_paper_restarts VALUES (?,?,?,?,?,?)",
@@ -779,7 +797,11 @@ def summary(db):
         spec=json.loads(json.loads(r["record"])["spec"]) if r["record"] else {}
         rows.append({"asset":r["asset"],"engine":r["version"],"id":r["id"],"frame":spec.get("frame","1d" if r["version"]==research.VERSION else None),
              "direction":spec.get("direction","long" if r["version"]==research.VERSION else None),"status":r["status"],"reason":r["reason"],
-             "historical_net":q.get("validation",{}).get("net"),"historical_drawdown":q.get("validation",{}).get("drawdown"),
+             "historical_net":q.get("validation",{}).get("net"),"historical_discovery_net":q.get("discovery",{}).get("net"),
+             "historical_discovery_entries":entries(q.get("discovery",{})),"historical_validation_entries":entries(q.get("validation",{})),
+             "historical_from":q.get("from"),"historical_asof":q.get("asof"),"historical_bars":q.get("bars"),
+             "source":r["source"],"last_checked":r["checked"],"observed_through":f.get("observed_through"),
+             "admission_route":q.get("admission_route"),"historical_drawdown":q.get("validation",{}).get("drawdown"),
              "historical_recovery_days":(q.get("continuous") or {}).get("max_recovery_days"),
              "forward_recovery_days":f.get("metrics",{}).get("max_recovery_days"),
              "registered":f.get("registered_date"),"observed_bars":f.get("observed_bars"),
@@ -787,7 +809,7 @@ def summary(db):
              "forward_drawdown":f.get("metrics",{}).get("drawdown"),"provisional":f.get("provisional"),
              "forward_entries":entries(f.get("metrics",{})),"required_entries":f.get("required_entries"),
              "evidence_grade":f.get("evidence_grade"),"recovery_limit_days":f.get("recovery_limit_days"),
-             "conditional_only":True,**({"strategy":spec} if r["version"] in (roles.VERSION,mechanisms.VERSION) else {})})
+             "conditional_only":True,"strategy":spec})
     decisions=[]
     for r in db.execute("""SELECT version,asset,id,asof,status,reason,initial FROM native_paper_candidates
         ORDER BY CASE status WHEN 'conditional_active' THEN 0 WHEN 'qualified_waiting_capacity' THEN 1

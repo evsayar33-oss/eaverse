@@ -155,6 +155,151 @@ def render_paper(item):
             st.caption(f"Son en çok 30 mumun medyan hacim tahmini: {progress['median_quote_volume_30']:,.0f} {currency}.")
 
 
+MONITOR_LABELS={
+    "conditional_active":"Aktif koşullu PAPER","conditional_paused":"Veri bütünlüğü durdu",
+    "conditional_completed_positive":"Pozitif tamamlandı","conditional_completed_failed":"Olumsuz tamamlandı",
+    "qualified_waiting_capacity":"Eski kabul kuyruğu",
+    "forward_research_active":"İleri test aktif","forward_research_integrity_hold":"Veri bütünlüğü bekliyor",
+    "forward_research_queued":"Kayıt sırası","forward_research_awaiting_archive":"Özgün arşiv kanıtı bekliyor",
+    "forward_research_waiting_history":"Geçerli geçmiş / ısınma bekliyor",
+    "forward_research_waiting_source":"Veri kaynağı bekliyor",
+    "forward_research_waiting_calendar":"Olay takvimi bekliyor",
+    "forward_research_positive":"Pozitif tamamlandı · koşullu kontrol",
+    "forward_research_positive_recheck_failed":"Pozitif ileri test · kontrol geçilemedi",
+    "forward_research_failed":"Olumsuz ileri test","forward_research_insufficient":"İşlem kanıtı yetersiz",
+    "forward_research_excluded":"İleri test ön kontrolü geçilemedi","conditional_handoff":"Koşullu PAPER'a aktarıldı",
+    "observing":"İleri test aktif","integrity_hold":"Veri bütünlüğü bekliyor",
+    "prospective_positive_research":"Pozitif ileri araştırma","prospective_failed":"Olumsuz ileri araştırma",
+    "prospective_insufficient_evidence":"İşlem kanıtı yetersiz",
+}
+REASON_LABELS={"insufficient_trade_evidence":"Geçmiş işlem sayısı yetersiz",
+    "insufficient defined signals":"Tanımlı geçmiş sinyal sayısı yetersiz",
+    "insufficient original macro occurrences":"Geçmiş olay sayısı yetersiz",
+    "recovery_time_exceeded":"Toparlanma süresi aşıldı",
+    "capital_ruin":"Sermaye kaybı / sıfırlanma",
+    "nonpositive_history":"Yeniden tarihsel kontrol pozitif değil"}
+
+
+def monitor_label(value):
+    return MONITOR_LABELS.get(value,value or "—")
+
+
+def reason_label(value):
+    return REASON_LABELS.get(value,value or "—")
+
+
+def monitor_rows(rows):
+    """One concise line per genuine identity; no implicit 50-record limit."""
+    output=[]
+    for row in rows:
+        observed=row.get("observed_bars")
+        target=row.get("target_bars")
+        progress=f"{observed} / {target}" if observed is not None and target is not None else "Henüz kayıt yok"
+        count=row.get("forward_entries",row.get("entries"))
+        need=row.get("required_entries")
+        output.append({
+            "Varlık":row["asset"],"Strateji":row.get("id","")[:12] or row.get("method","—"),
+            "Motor / yöntem":row.get("engine") or row.get("method","—"),
+            "Periyot":{"1d":"Günlük","1w":"Haftalık"}.get(row.get("frame"),row.get("frame") or "—"),
+            "Yön":{"long":"Alış","short":"Açığa satış","long_short":"Çift yön"}.get(row.get("direction"),row.get("direction") or "—"),
+            "Durum":monitor_label(row.get("status")),"Geçmiş keşif":pct(row.get("historical_discovery_net"),signed=True),
+            "Geçmiş doğrulama":pct(row.get("historical_net"),signed=True),
+            "Başlangıç":row.get("registered") or "—","İleri bar":progress,
+            "İleri net":pct(row.get("forward_net",row.get("net")),signed=True),
+            "İleri işlem":f"{count} / {need}" if count is not None and need is not None else count if count is not None else "—",
+            "Toparlanma (gün)":row.get("forward_recovery_days"),
+            "Son gözlem":row.get("observed_through") or "—",
+            "Neden":reason_label(row.get("reason") or row.get("original_reason")),
+        })
+    return output
+
+
+def render_monitor_table(rows,key,*,active_statuses=(),default_active=False):
+    markets=sorted({r["asset"].split(":",1)[0] for r in rows})
+    filters=st.columns([1,1,2])
+    market=filters[0].selectbox("Piyasa",["Tümü",*markets],key=key+"_market")
+    available=sorted({r.get("status") for r in rows if r.get("status")})
+    options=(["Aktif"] if active_statuses else [])+["Tümü"]+available
+    selected=filters[1].selectbox("Durum",options,index=0 if default_active or not active_statuses else 1,
+                                  format_func=monitor_label,key=key+"_status")
+    query=filters[2].text_input("Varlık, motor veya strateji kimliği ara",key=key+"_search").strip().lower()
+    chosen=[r for r in rows if (market=="Tümü" or r["asset"].startswith(market+":"))
+            and (selected=="Tümü" or selected=="Aktif" and r.get("status") in active_statuses or r.get("status")==selected)
+            and (not query or query in (r["asset"]+" "+str(r.get("engine",""))+" "+str(r.get("id",""))+" "+str(r.get("method",""))).lower())]
+    st.caption(f"{len(chosen):,} kayıt gösteriliyor · yayımlanan toplam {len(rows):,} kayıt")
+    if not chosen:
+        st.info("Bu filtreye uyan kayıt yok.")
+        return
+    st.dataframe(monitor_rows(chosen),hide_index=True,width="stretch")
+    item=st.selectbox("Strateji ayrıntısı",list(range(len(chosen))),key=key+"_detail",
+                      format_func=lambda i:f"{chosen[i]['asset']} · {chosen[i].get('engine') or chosen[i].get('method','')} · {(chosen[i].get('id') or '')[:12]}")
+    r=chosen[item];st.markdown(f"**{r['asset']} — {monitor_label(r.get('status'))}**")
+    cols=st.columns(4)
+    cols[0].metric("Geçmiş doğrulama",pct(r.get("historical_net"),signed=True))
+    cols[1].metric("İleri net",pct(r.get("forward_net",r.get("net")),signed=True))
+    cols[2].metric("İleri işlem",r.get("forward_entries",r.get("entries")) if r.get("forward_entries",r.get("entries")) is not None else "—")
+    cols[3].metric("Maksimum düşüş",pct(r.get("forward_drawdown")))
+    st.caption(f"Kaynak: {r.get('source') or '—'} · Kayıt: {r.get('registered') or 'henüz başlamadı'} · Son gözlem: {r.get('observed_through') or '—'} · Son kontrol: {r.get('last_checked') or '—'}")
+    observed=r.get("observed_bars");target=r.get("target_bars")
+    if observed is not None and target:
+        st.progress(min(1.,max(0.,observed/target)),text=f"{observed} / {target} tamamlanmış strateji barı")
+    if r.get("historical_from") and r.get("historical_asof"):
+        st.caption(f"Geçmiş kontrolü: {r['historical_from']} – {r['historical_asof']} · {r.get('historical_bars') or '—'} bar")
+    if r.get("registered") and not observed:
+        st.info("İlk gelecekteki tamamlanmış bardan önce performans sonucu yok.")
+    if r.get("original_reason") or r.get("reason"):
+        st.caption("Başlangıç nedeni: "+reason_label(r.get("original_reason"))+" · Son durum nedeni: "+reason_label(r.get("reason")))
+    if r.get("strategy"):
+        with st.expander("Özgün strateji ve tüm ayarlar"):st.json(r["strategy"],expanded=False)
+    with st.expander("Kanıt kaydı"):st.json({k:v for k,v in r.items() if k!="strategy"},expanded=False)
+
+
+def render_conditional_monitor(research):
+    report=research.get("conditional_paper") or {}
+    counts=report.get("counts") or {}
+    st.subheader("Koşullu PAPER — tüm aktif adaylar")
+    cols=st.columns(4)
+    for i,(label,k) in enumerate((("Aktif","conditional_active"),("Pozitif tamamlandı","conditional_completed_positive"),
+                                  ("Olumsuz tamamlandı","conditional_completed_failed"),("Bütünlük duruşu","conditional_paused"))):
+        cols[i].metric(label,counts.get(k,0))
+    st.caption("Normal PAPER ve canlı işlem onayı değildir. Her satır ayrı varlık ve sabit strateji; ileri bar sayısı gelecekteki gerçek kapanışlardan gelir.")
+    rows=report.get("records") or []
+    active=sum(r.get("status")=="conditional_active" for r in rows)
+    if active!=counts.get("conditional_active",0):st.warning("Yayımlanan aktif kayıt ve sayaç uyuşmuyor; yeni doğrulanmış panel kaydı bekleniyor.")
+    if rows:render_monitor_table(rows,"conditional",active_statuses=("conditional_active",),default_active=True)
+    else:st.info("Henüz koşullu PAPER kaydı yok.")
+
+
+def render_forward_monitor(research):
+    st.subheader("İleri testler — PAPER için kanıt toplama")
+    tab_a,tab_b=st.tabs(["Pozitif, kanıtı yetersiz","Kısa geçmişli varlıklar"])
+    with tab_a:
+        report=research.get("positive_forward")
+        if report is None:
+            st.info("Bu panel kaydı yeni ileri araştırma motorundan önce yayımlandı. İlk yeni üretim raporu bekleniyor.")
+        else:
+            c=report.get("counts") or {};cols=st.columns(5)
+            cols[0].metric("Toplam aday",report.get("total",0))
+            cols[1].metric("İleri test aktif",c.get("forward_research_active",0))
+            cols[2].metric("Kanıt / veri bekleyen",sum(c.get(k,0) for k in ("forward_research_queued","forward_research_awaiting_archive","forward_research_waiting_source","forward_research_waiting_history","forward_research_waiting_calendar","forward_research_integrity_hold")))
+            cols[3].metric("Pozitif ileri sonuç",c.get("forward_research_positive",0)+c.get("forward_research_positive_recheck_failed",0))
+            cols[4].metric("Koşullu aşamaya aktarıldı",c.get("conditional_handoff",0))
+            st.caption("Geçmiş keşif ve doğrulama neti pozitif; ancak işlem/örneklem kanıtı yetersiz. İlk 90 gerçek ileri barın işlem sayısı yetersizse 270 bara kadar uzatılır. Kasa sıfırlanması ve uzun toparlanma kabul edilmez. Yalnızca koşullu PAPER için yeni bağımsız kanıt oluşturabilir.")
+            rows=report.get("records") or []
+            if rows:render_monitor_table(rows,"positive_forward",active_statuses=("forward_research_active",))
+            else:st.info("Henüz ileri araştırma adayı kaydedilmedi.")
+    with tab_b:
+        report=research.get("short_history") or {};c=report.get("counts") or {};cols=st.columns(3)
+        cols[0].metric("Varlık",report.get("assets",0))
+        cols[1].metric("İleri deney",report.get("trials",0))
+        cols[2].metric("Aktif",c.get("observing",0))
+        st.caption("Kısa geçmişte başlangıç verileri yalnızca gösterge ısınmasıdır; geçmiş kâr gibi sayılmaz.")
+        rows=report.get("records") or []
+        if len(rows)<report.get("trials",0):st.caption(f"Son yayımlanan {len(rows):,} kayıt; toplam sayaç tüm deneyleri içerir.")
+        if rows:render_monitor_table(rows,"short_forward",active_statuses=("observing",))
+        else:st.info("Henüz kısa geçmiş ileri deney kaydı yok.")
+
+
 def render_overview(payload):
     view=summarize(payload)
     st.subheader("Bugün ne oldu?")
@@ -166,9 +311,10 @@ def render_overview(payload):
     elif view["new_trials"]:st.success("Yeni araştırmalar kaydedildi; müdahale gerektiren bir PAPER sorunu yok.")
     else:st.info("Yeni test tamamlanmadı; bekleme nedenleri aşağıda gösteriliyor.")
     st.subheader("Karar durumu")
-    cols=st.columns(4)
+    cols=st.columns(5)
     cols[0].metric("Aktif PAPER",view["active"]);cols[1].metric("Doğrulanan PAPER",view["verified"])
-    cols[2].metric("Kabul sırasında",view["waiting"]);cols[3].metric("Koşullu izleme",view["conditional_active"])
+    cols[2].metric("Kabul sırasında",view["waiting"]);cols[3].metric("Koşullu PAPER",view["conditional_active"])
+    cols[4].metric("Pozitif ileri test",view["positive_forward_active"])
     if view["market_rows"]:st.dataframe(view["market_rows"],hide_index=True)
     if view["active_entries"]:
         st.subheader("İzlenen stratejiler")
@@ -177,9 +323,7 @@ def render_overview(payload):
           for x in view["active_entries"]],hide_index=True)
         st.caption("Grafik, backtest ve sabit strateji kuralları Ayrıntılı araştırma görünümündedir.")
     else: st.info("Şu anda aktif PAPER kaydı yok.")
-    tracked=[x for x in view["conditional_records"] if x.get("status") in ("conditional_active","conditional_completed_positive","conditional_completed_failed")]
-    if tracked:
-        st.subheader("Koşullu izleme sonuçları");st.dataframe(pd.DataFrame(tracked[:50]),hide_index=True)
+    st.caption("Tüm koşullu stratejiler için Koşullu PAPER; geçmiş kanıtı az olan adaylar ve kısa geçmiş için İleri testler sekmesini açın.")
     st.subheader("Neden bekliyor?")
     st.dataframe([{"Neden":k,"Adet":v} for k,v in view["blockers"].items() if v],hide_index=True)
     if view["archived_paused"] or view["revised_before_start"]:
@@ -198,13 +342,19 @@ def render_panel(payload):
     source[0].link_button("Araştırma çalışması", payload["run_url"])
     source[1].link_button("Kayıt kaynağı", RELEASE_URL)
 
-    mode=st.radio("Görünüm",["Özet","Ayrıntılı araştırma"],horizontal=True,
+    mode=st.radio("Görünüm",["Özet","Koşullu PAPER","İleri testler","Ayrıntılı araştırma"],horizontal=True,
                   help="Özet günlük karar ekranıdır; teknik sayaçlar ayrıntılı görünümde kalır.")
     if mode=="Özet":
         render_overview(payload)
         return
 
     research = payload.get("research")
+    if mode=="Koşullu PAPER":
+        render_conditional_monitor(research or {})
+        return
+    if mode=="İleri testler":
+        render_forward_monitor(research or {})
+        return
     st.subheader("Araştırma sayacı")
     if research is None:
         st.info("Bu eski kayıtta araştırma sayaçları yok. Yeni araştırma yayını bekleniyor.")
@@ -282,6 +432,8 @@ def render_panel(payload):
                 st.dataframe(native.get("by_engine",[]),hide_index=True)
                 st.dataframe(native.get("reasons",[]),hide_index=True)
                 st.caption("Arşiv ve veri nedeniyle bekleme, başarısız strateji veya açılmış işlem olarak sayılmaz.")
+                if native.get("decisions_omitted_for_size"):
+                    st.caption("Panel boyut sınırında eski ayrıntılı karar listesi çıkarıldı; tüm izleme kayıtları korundu.")
                 if native.get("decisions"):
                     st.dataframe(native["decisions"],hide_index=True)
                     if len(native["decisions"])<native["total"]:
