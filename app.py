@@ -182,6 +182,10 @@ def render_overview(payload):
         st.subheader("Koşullu izleme sonuçları");st.dataframe(pd.DataFrame(tracked[:50]),hide_index=True)
     st.subheader("Neden bekliyor?")
     st.dataframe([{"Neden":k,"Adet":v} for k,v in view["blockers"].items() if v],hide_index=True)
+    if view["archived_paused"] or view["revised_before_start"]:
+        st.caption(f"Geçmiş denetim kaydı: {view['archived_paused']} bütünlük duruşu, "
+                   f"{view['revised_before_start']} başlangıç öncesi revizyon. Bunlar aktif arıza değildir; "
+                   "kanıt zincirini korumak için arşivlenmiştir.")
 
 
 def render_panel(payload):

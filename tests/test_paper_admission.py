@@ -76,6 +76,17 @@ class PaperAdmissionTests(unittest.TestCase):
             self.assertIsNone(admission.admit(db,"CRYPTO:BTC-USD",CRYPTO,market_frame(1000),NOW))
             self.assertEqual(db.execute("SELECT status FROM paper_candidates").fetchone()[0],"waiting")
 
+    def test_repeated_source_revision_quarantines_new_candidate(self):
+        with engine.connect(":memory:") as db:
+            for status in ("revised_before_start","paused_integrity"):
+                sequence=self.insert_active(db,"CRYPTO:BTC-USD")
+                db.execute("UPDATE paper SET status=? WHERE sequence=?",(status,sequence))
+            self.seed_attempt(db,"CRYPTO:BTC-USD");admission.seed(db)
+            out=admission.admit(db,"CRYPTO:BTC-USD",CRYPTO,market_frame(1000),NOW)
+            self.assertEqual(out["reason"],"source_history_unstable_quarantine")
+            self.assertEqual(db.execute("SELECT status FROM paper_candidates").fetchone()[0],"research_only")
+            self.assertFalse(db.execute("SELECT 1 FROM paper WHERE status='active'").fetchone())
+
     def test_pending_nonmatched_and_research_only_and_failed_gate_are_distinct(self):
         with engine.connect(":memory:") as db:
             self.seed_attempt(db,"CRYPTO:BTC-USD",audit="unsupported_fractional_sizing")
