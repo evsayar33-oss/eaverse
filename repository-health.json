@@ -1,46 +1,22 @@
 {
   "repository": "evsayar33-oss/eaverse",
-  "observed_at": "2026-11-28T15:32:35.880647+00:00",
+  "observed_at": "2026-11-29T15:34:51.149690+00:00",
   "metrics": {
-    "repository_bytes": 1018880,
+    "repository_bytes": 832512,
     "cache_bytes": 0,
-    "artifact_bytes": 30701248,
-    "artifact_count": 141,
-    "release_count": 44,
-    "release_asset_bytes": 262906339,
-    "checkpoint_compressed_bytes": 41925668,
-    "checkpoint_uncompressed_bytes": 252145664
+    "artifact_bytes": 33103128,
+    "artifact_count": 140,
+    "release_count": 48,
+    "release_asset_bytes": 314322097,
+    "checkpoint_compressed_bytes": 48703120,
+    "checkpoint_uncompressed_bytes": 289779712
   },
   "alerts": [
-    "checkpoint_uncompressed_bytes: warning budget projected in 12.2 days (linear estimate)"
+    "checkpoint_uncompressed_bytes: warning budget projected in 8.4 days (linear estimate)"
   ],
   "errors": [],
   "repaired": [],
   "archives": [
-    {
-      "id": 14715301314,
-      "tag": "evidence-archive-29430602"
-    },
-    {
-      "id": 14715770446,
-      "tag": "evidence-archive-29431540"
-    },
-    {
-      "id": 14716559486,
-      "tag": "evidence-archive-29433118"
-    },
-    {
-      "id": 14724118843,
-      "tag": "evidence-archive-29448237"
-    },
-    {
-      "id": 14735413857,
-      "tag": "evidence-archive-29470827"
-    },
-    {
-      "id": 14750088027,
-      "tag": "evidence-archive-29500176"
-    },
     {
       "id": 14765638350,
       "tag": "evidence-archive-29531276"
@@ -156,6 +132,22 @@
     {
       "id": 15265547431,
       "tag": "evidence-archive-30531094"
+    },
+    {
+      "id": 15282235514,
+      "tag": "evidence-archive-30564471"
+    },
+    {
+      "id": 15292910299,
+      "tag": "evidence-archive-30585820"
+    },
+    {
+      "id": 15308121118,
+      "tag": "evidence-archive-30616242"
+    },
+    {
+      "id": 15308764199,
+      "tag": "evidence-archive-30617528"
     }
   ],
   "billing_quota": "unknown: account billing permission required",
