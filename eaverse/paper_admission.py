@@ -207,6 +207,11 @@ def admit(db, asset, market, bars, now):
         ORDER BY nominated_asof,id LIMIT 1""",(asset,)).fetchone()
     if not row:
         return None
+    unstable=db.execute("""SELECT count(*) FROM paper WHERE asset=?
+        AND status IN ('revised_before_start','paused_integrity')""",(asset,)).fetchone()[0]
+    if unstable>=2:
+        mark(db,row,"research_only","source_history_unstable_quarantine",now)
+        return {"status":"research_only","id":row["id"],"reason":"source_history_unstable_quarantine"}
     if row["source"] != market.source or market.source not in SOURCE_ALLOW:
         mark(db,row,"research_only","source_mismatch",now)
         return {"status":"research_only","id":row["id"]}
