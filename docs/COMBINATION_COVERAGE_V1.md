@@ -126,3 +126,35 @@ Tüm mevcut ranklar ve başarısızlık kimlikleri korunur. Panelde odak,
 değerlendirilen/engellenen/henüz ziyaret edilmemiş temel tasarımlar gösterilir.
 
 Kapasite ayarlayıcısı, ilk 14 dakikalık tarama/odak evresini bağımsız PAPER ve ileri test kuyruğu süresinden ayrı ölçer. Sağlayıcı hatası nedeniyle sonuç alınamayan fakat işlenen varlık, süre kapasitesinde işlenmiş sayılır; geçerli veri kapsaması metriği ayrı kalır.
+
+## Exact settings extension (2026-11-29)
+The original family-subset ranks and original randomized settings source pool
+are unchanged. The worker now also indexes a finite declared discrete
+parameter grid, separately for 1d and 1w, with persistent per-asset cursors
+and the existing lossless blocked-rank ledger:
+
+- `parameter_neighbor`: one-axis changes around each metric's mid-grid
+  setting, not selected using returns; practical high-priority exploration.
+- `parameter_exact`: every declared single-rule parameter and comparator
+  plus long, short and long/short.
+- `parameter_pair_same`, `parameter_pair_cross`: unordered pairs of
+  distinct registered rules within/across families, AND/OR and directions.
+- `risk_exact`: the declared ATR, stop, target, trailing, partial/staged,
+  maximum holding, size and confirmation grid for default single rules.
+- `event_parameter_exact`, `event_parameter_pair`, `mixed_parameter_pair`:
+  discrete event offsets/lookbacks/thresholds/windows, event-only/avoid,
+  union/intersection, or a registered indicator as a matched control.
+
+Counts are catalog ranks, not tests or unique economic mechanisms. Equivalent
+specs reuse existing immutable identities. Missing sources/history remain
+blocked, and no historical result can promote directly to PAPER. Higher-order
+family subsets remain in the original lanes. A full higher-order *parameter*
+Cartesian product, real-valued thresholds and unavailable market channels are
+not claimed or enumerated. The pair catalogs are extraordinarily large:
+runtime and storage limits continue to apply. No completion date is promised.
+
+Cross-market lead/lag research uses strictly prior source session dates,
+maximum four calendar days of staleness, discovery-only lag/direction choice,
+two-observation embargo and later matched next-open reference returns against
+a same-target momentum control with round-trip costs. These are diagnostic
+research records, not executable fills or admission evidence.

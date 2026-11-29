@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import capacity_policy, cohort, combination_focus, combination_research, confluence_research, conditional_paper, coverage, cross_asset_research, data, events, foundry, history_sources, indicator_research, mechanism_research, short_history, positive_forward, model_research, paper_admission, paper_archive, qualification, reference, research, universe
+from . import capacity_policy, cohort, combination_focus, combination_research, confluence_research, conditional_paper, coverage, cross_asset_research, lead_lag_research, data, events, foundry, history_sources, indicator_research, mechanism_research, short_history, positive_forward, model_research, paper_admission, paper_archive, qualification, reference, research, universe
 
 
 SCHEMA = """
@@ -757,6 +757,16 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
     screen_seconds=time.monotonic()-started
     with db:
         report["cross_asset_research"] = cross_asset_research.run(db, aligned_panel)
+        # New cross-market challenger has no authority over existing PAPER.
+        # Reserve a bounded sample of the already validated panel.
+        db.execute("SAVEPOINT lead_lag_research")
+        try:
+            report["lead_lag_research"] = lead_lag_research.run(db, aligned_panel)
+        except (ValueError, ArithmeticError) as exc:
+            db.execute("ROLLBACK TO lead_lag_research")
+            report["lead_lag_research"]={"status":"error","reason":str(exc)[:250]}
+        finally:
+            db.execute("RELEASE lead_lag_research")
     report["history_summary"]={}
     for name in market_reports:
         rows=[dict(r) for r in db.execute("SELECT * FROM history_coverage WHERE asset LIKE ?",(name+":%",))]

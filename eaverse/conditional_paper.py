@@ -31,6 +31,7 @@ LEGACY_ADAPTER_HASH = "bf71b0e182624cee748eba5fc73dbb76339be5d87c479ac24d382a22c
 PRE_HANDOFF_ADAPTER_HASH = "2f5f66d41ccc3c0b7139815dfb8f07bb6d03ec4c98a44a0f51c1f5a1f94423f3"
 PRE_ROLE_ADAPTER_HASH = "f34abc42686c4ba9b465d1b4279df1e34eb0e77e17d10e82535edabde8ce320d"
 PRE_FORWARD_RESEARCH_ADAPTER_HASH = "09116d310cafadc4b121e82be6e575a5256b5ed1efa9cb0dc9b10eb83e3fca6b"
+PRE_EXACT_CATALOG_ADAPTER_HASH = "2e24d6afedd89ecd53259eb7484a4464edbd202f285b9daca0a34ecf035c56ea"
 PRE_MULTIFRAME_ADAPTER_HASH = "a429d73cb9eb66667169cffc8fe2062a4fe664b3f9090de4bec2290d5e49a747"
 PRE_MECHANISM_ADAPTER_HASH = "c2096cfc832d62f2da0b2f0f45461987fdc5e0b6583b23bcf51bf5a8e0e0a821"
 ENGINES = (coverage.VERSION, foundry.VERSION, combo.VERSION, indicator.VERSION, roles.VERSION, mechanisms.VERSION)
@@ -652,6 +653,12 @@ def advance(db,row,bars,market,dates,cutoffs,now):
     # the exact pre-upgrade adapter fingerprint only for those old specs.
     if not spec.get("higher_rule"):
         allowed=allowed+(PRE_MULTIFRAME_ADAPTER_HASH,)
+    # Existing specs retain exact execution; newly introduced mechanisms
+    # and dynamic sizing may only use the new adapter registration.
+    if version==mechanisms.VERSION and not mechanisms.original_execution_spec(spec):
+        allowed=(adapter_hash(),)
+    else:
+        allowed=allowed+(PRE_EXACT_CATALOG_ADAPTER_HASH,)
     if state["adapter_sha256"] not in allowed or state["source"]!=market.source or state["cost_bps"]!=market.cost_bps:
         raise ValueError("frozen native executor/source/cost changed")
     base=bars.loc[state["data_start"]:]

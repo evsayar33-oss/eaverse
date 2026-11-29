@@ -23,7 +23,7 @@ class CombinationTests(unittest.TestCase):
             expected=sum(math.comb(n,i)*math.comb(e,j)*cr.variants(i,j)
                          for i in range(n+1) for j in range(e+1) if i+j)
             expected+=len(cr.FAMILIES)*cr.variants(2,0)  # additional same-family two-setting pairs
-            self.assertEqual(sum(cr.total(frame,l) for l in cr.LANES if l not in cr.SETTINGS),expected)
+            self.assertEqual(sum(cr.total(frame,l) for l in (*cr.ORIGINAL_TECH_LANES,*cr.ORIGINAL_EVENT_LANES) if l not in cr.SETTINGS),expected)
             for lane in ("bank_pair","cross_pair","legacy_pair","mixed_pair","same_family"):
                 seen=set()
                 for rank in range(cr.total(frame,lane)):

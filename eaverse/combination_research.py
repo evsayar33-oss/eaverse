@@ -15,15 +15,18 @@ from functools import lru_cache
 import numpy as np
 import pandas as pd
 
-from . import combination_debt, coverage, data, events, foundry, indicator_bank as bank, research, surface
+from . import combination_debt, coverage, data, events, foundry, indicator_bank as bank, research, surface, parameter_grid
 
 VERSION = "coverage-combinations-v1"
 BANK = tuple("bank:"+n for n in bank.FAMILIES)
 LEGACY = tuple("legacy:"+n for n in foundry.FAMILIES)
 FAMILIES = BANK+LEGACY
 FRAMES = ("1d","1w")
-TECH_LANES = ("bank_pair","cross_pair","single","legacy_pair","same_family","triple","medium","higher","technical_settings")
-EVENT_LANES = ("mixed_pair","event_single","event_pair","mixed_small","event_higher","mixed_higher","event_settings")
+ORIGINAL_TECH_LANES = ("bank_pair","cross_pair","single","legacy_pair","same_family","triple","medium","higher","technical_settings")
+TECH_LANES = ORIGINAL_TECH_LANES+parameter_grid.TECH
+ORIGINAL_EVENT_LANES = ("mixed_pair","event_single","event_pair","mixed_small","event_higher","mixed_higher","event_settings")
+EXACT_EVENTS=("event_parameter_exact","event_parameter_pair","mixed_parameter_pair")
+EVENT_LANES=ORIGINAL_EVENT_LANES+EXACT_EVENTS
 MARKET_EVENTS = ("PRICE_UP_SHOCK","PRICE_DOWN_SHOCK","GAP_UP","GAP_DOWN","VOLUME_SPIKE",
                  "VOLATILITY_EXPANSION","VOLATILITY_CONTRACTION","BREAKOUT_HIGH","BREAKDOWN_LOW",
                  "TREND_REVERSAL_UP","TREND_REVERSAL_DOWN","DRAWDOWN")
@@ -31,9 +34,9 @@ LANES = TECH_LANES+EVENT_LANES
 CORE_LANES = ("single","bank_pair","cross_pair","legacy_pair","same_family",
               "event_single","event_pair","mixed_pair")
 TECH_SCHEDULE = ("bank_pair","cross_pair","single","legacy_pair","same_family","triple",
-                 "bank_pair","cross_pair","medium","single","legacy_pair","higher","technical_settings")
+                 "bank_pair","cross_pair","medium","single","legacy_pair","higher","technical_settings")+parameter_grid.TECH
 EVENT_SCHEDULE = ("mixed_pair","event_single","event_pair","mixed_small","mixed_pair",
-                  "event_higher","event_single","mixed_higher","event_settings")
+                  "event_higher","event_single","mixed_higher","event_settings")+EXACT_EVENTS
 SETTINGS = ("technical_settings","event_settings")
 MIN_BARS = 120
 MIN_EVENTS = 3
@@ -129,6 +132,8 @@ def layer_counts(frame,lane):
 
 @lru_cache(maxsize=None)
 def total(frame,lane):
+    if lane in parameter_grid.TECH: return parameter_grid.total(frame,lane)
+    if lane in EXACT_EVENTS: return exact_event_total(frame,lane)
     return sum(layer_counts(frame,lane)) if lane not in SETTINGS else None
 
 
@@ -209,10 +214,12 @@ def make_rule(frame,key,rng,default):
 
 
 def plan(asset,frame,lane,position):
+    if lane in parameter_grid.TECH: return parameter_grid.plan(asset,frame,lane,position,permute,legacy_default)
+    if lane in EXACT_EVENTS: return exact_event_plan(asset,frame,lane,position)
     rng=random.Random(research.digest([VERSION,asset,frame,lane,str(position)]))
     varied=lane in SETTINGS
     if varied:
-        pool=TECH_LANES[:-1] if lane=="technical_settings" else EVENT_LANES[:-1]
+        pool=ORIGINAL_TECH_LANES[:-1] if lane=="technical_settings" else ORIGINAL_EVENT_LANES[:-1]
         source=pool[position%len(pool)]
         rank=rng.randrange(total(frame,source))
         names,ev,logic,elogic,gate,direction=selection(asset,frame,source,rank)
@@ -313,6 +320,54 @@ def market_event_settings(name,rng,varied):
     if name=="DRAWDOWN":
         return {"window":n,"threshold":rng.choice((.03,.05,.1,.15,.2)) if varied else .1}
     return {"window":n}
+
+
+@lru_cache(maxsize=None)
+def event_parameter_catalog(frame):
+    """Every declared discrete event setting, not replacement source dates."""
+    result=[]
+    for name in event_names(frame):
+        offsets=(1,2,3) if name in events.FAMILIES and frame=="1d" else (1,)
+        lookbacks=(1,2,3,5) if name not in events.CALENDAR else (1,)
+        if name in ("PRICE_UP_SHOCK","PRICE_DOWN_SHOCK","GAP_UP","GAP_DOWN"):
+            params=[{"threshold":v} for v in (.01,.02,.03,.05,.08)]
+        elif name in MARKET_EVENTS:
+            levels={"VOLUME_SPIKE":(1.25,1.5,2.,3.,4.),
+                    "VOLATILITY_EXPANSION":(1.25,1.5,2.,3.),
+                    "VOLATILITY_CONTRACTION":(1.25,1.5,2.,3.),
+                    "DRAWDOWN":(.03,.05,.1,.15,.2)}.get(name,(None,))
+            params=[{"window":w,**({"threshold":v} if v is not None else {})}
+                    for w in (5,10,14,20,30,40,60) for v in levels]
+        else:params=[{}]
+        result.extend({"name":name,"offset":o,"lookback":l,**p} for o in offsets for l in lookbacks for p in params)
+    return tuple(result)
+
+
+@lru_cache(maxsize=None)
+def exact_event_total(frame,lane):
+    n=len(event_parameter_catalog(frame))
+    if lane=="event_parameter_exact":return n*4
+    if lane=="event_parameter_pair":return math.comb(n,2)*8
+    return n*sum(parameter_grid.rule_count(f,frame) for f in FAMILIES)*6
+
+
+def exact_event_plan(asset,frame,lane,rank):
+    catalog=event_parameter_catalog(frame);n=len(catalog)
+    position=permute(rank,exact_event_total(frame,lane),["event-settings-exact-v1",asset,frame,lane])
+    rules=[];elogic="all"
+    directions=("long","short") if lane!="mixed_parameter_pair" else coverage.DIRECTIONS
+    base,d=divmod(position,len(directions));base,g=divmod(base,2)
+    if lane=="event_parameter_exact":conditions=[catalog[base]]
+    elif lane=="event_parameter_pair":
+        pair,j=divmod(base,2);a,b=parameter_grid.pair_at(n,pair)
+        conditions=[catalog[a],catalog[b]];elogic=("all","any")[j]
+    else:
+        i,j=divmod(base,n);conditions=[catalog[j]]
+        family,k=parameter_grid.interleave(tuple(parameter_grid.rule_count(f,frame) for f in FAMILIES),i)
+        rules=[parameter_grid.rule_at(FAMILIES[family],frame,k)]
+    return {"frame":frame,"rules":rules,"logic":"all","events":[dict(x) for x in conditions],
+            "event_logic":elogic,"event_mode":("only","avoid")[g],"direction":directions[d],
+            "confirmation":1,"size":1.,"risk":parameter_grid.BASE_RISK.copy()}
 
 
 def market_event(bars,condition):
@@ -539,7 +594,9 @@ def summary(db):
     for (a,f),item in result.items():
         count=registered[f]
         covered=item["covered_templates"]
-        item.update(registered_templates=str(count),covered_templates=str(covered),
+        item.update(exact_setting_lanes={l:{"registered":str(total(f,l)), "visited":str(cursor(db,a,f,l)),
+                                      "blocked":pending.get((a,f,l),0)} for l in (*parameter_grid.TECH,*EXACT_EVENTS)},
+                    registered_templates=str(count),covered_templates=str(covered),
                     not_covered=str(count-covered),unvisited_templates=str(count-covered-item["blocked"]),
                     core_registered=core[f],core_not_covered=core[f]-item["core_covered"],
                     core_unvisited=core[f]-item["core_covered"]-item["core_blocked"],

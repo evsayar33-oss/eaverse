@@ -535,7 +535,7 @@ def render_panel(payload):
                            "parametre keşfi ayrıca sürer. Veri/olay eksikliği olan tasarımlar tamamlanmış sayılmaz.")
                 rows=research.get("combination_coverage",[])
                 if rows:
-                    st.dataframe(pd.DataFrame(rows).rename(columns={
+                    st.dataframe(pd.DataFrame([{k:v for k,v in row.items() if k!="exact_setting_lanes"} for row in rows]).rename(columns={
                         "asset":"Varlık","frame":"Zaman dilimi","covered_templates":"Kapsanan tasarım",
                         "registered_templates":"Kayıtlı tasarım","not_covered":"Henüz kapsanmayan",
                         "unvisited_templates":"Henüz denenmeyen","coverage_complete":"Katalog tamamlandı",
@@ -543,6 +543,19 @@ def render_panel(payload):
                         "settings_blocked":"Ayar bekleyen","core_covered":"Temel kapsanan",
                         "core_registered":"Temel kayıtlı","core_not_covered":"Temel kalan",
                         "core_blocked":"Temel bekleyen","core_unvisited":"Temel henüz denenmeyen"}),hide_index=True)
+                    exact=[r for r in rows if r.get("exact_setting_lanes")]
+                    if exact:
+                        labels=[r["asset"]+" / "+r["frame"] for r in exact]
+                        chosen=st.selectbox("Sonlu ayar kataloğu — varlık ve zaman dilimi",labels,
+                                            key="exact_combination_catalog_asset")
+                        selection=exact[labels.index(chosen)]["exact_setting_lanes"]
+                        st.dataframe(pd.DataFrame([{"Katalog":lane,"Kayıtlı":item["registered"],
+                            "Ziyaret":item["visited"],"Veri bekleyen":item["blocked"],
+                            "Kapsanan":str(int(item["visited"])-int(item["blocked"])),
+                            "Ziyaret edilmemiş":str(int(item["registered"])-int(item["visited"]))}
+                            for lane,item in selection.items()]),hide_index=True)
+                        st.caption("Bu sayılar matematiksel katalog sıralarıdır. Aynı ekonomik kural veya işlem kanıtı değildir; "
+                                   "henüz denenmeyen sıralar tamamlanmış sayılmaz.")
                     if len(rows)<research.get("combination_coverage_rows",0):
                         st.caption("Panel ilk 2.000 satırla sınırlıdır. Tam özet araştırma Actions raporundadır.")
                 else:

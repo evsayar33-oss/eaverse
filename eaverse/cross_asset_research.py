@@ -15,6 +15,8 @@ def analyze(panel):
     cut=int(len(returns)*.70);train,test=returns.iloc[:cut],returns.iloc[cut:]
     mu,sigma=train.mean(),train.std(ddof=0).replace(0,np.nan)
     ztr=((train-mu)/sigma).dropna(axis=1);zte=((test[ztr.columns]-mu[ztr.columns])/sigma[ztr.columns]).fillna(0)
+    if ztr.shape[1]<3:
+        return {"status":"INSUFFICIENT_NONCONSTANT_ASSETS","assets":ztr.shape[1],"observations":len(returns),"paper_eligible":False,"trade_authorized":False}
     _,singular,vt=np.linalg.svd(ztr.to_numpy(),full_matrices=False);loading=vt[0]
     tr=pd.DataFrame(ztr.to_numpy()-np.outer(ztr.to_numpy()@loading,loading),index=ztr.index,columns=ztr.columns)
     te=pd.DataFrame(zte.to_numpy()-np.outer(zte.to_numpy()@loading,loading),index=zte.index,columns=zte.columns)
