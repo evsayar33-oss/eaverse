@@ -213,13 +213,53 @@ class HistorySourcesTests(unittest.TestCase):
             self.assertEqual(report["historical_listing_candidates_not_price_verified"],1)
 
     def test_bist_codes_and_venue_rotation(self):
-        self.assertEqual(universe.kap_symbols('<a href="/tr/sirket-bilgileri/ozet/1"><div>AAA, BBB</div>'),{"AAA.IS","BBB.IS"})
+        def head(name):
+            return f'<tr><td colspan="4"><span>{name}</span><span>1 Şirket / Fon Bulundu</span></td></tr>'
+        def row(code,name,kind="sirket"):
+            return f'<tr><td>1</td><td><a href="/tr/{kind}-bilgileri/ozet/1">{code}</a></td><td>{name}</td></tr>'
+        raw=(head("YILDIZ PAZAR")+row("AAA","Stock A")+head("ANA PAZAR")+row("BBB","Stock B")
+            +head("ALT PAZAR")+row("CCC","Stock C")+head("GİRİŞİM SERMAYESİ PAZARI")
+            +row("PRIVATE","Private fund","fon")+head("YAPILANDIRILMIŞ ÜRÜNLER VE FON PAZARI")
+            +row("ETF","TEST BORSA YATIRIM FONU","fon")+head("KESİN ALIM SATIM PAZARI")
+            +row("MEKMD","Debt issuer")+head("EMTİA PAZARI")+row("CERT","Certificate"))
+        self.assertEqual(universe.kap_symbols(raw),{"AAA.IS","BBB.IS","CCC.IS","ETF.IS"})
         self.assertEqual(universe.bist_etf_symbols('<td><b>APGLD.F</b></td><td>Not a ticker</td>'),{"APGLD.IS"})
         market=data.MARKETS[0]
         with engine.connect(":memory:") as db:
             pool=["BTC-USD","ETH-USD","BINANCE_SPOT:AUSDT","BINANCE_SPOT:BUSDT","BYBIT_SPOT:AUSDT","OKX_SPOT:A-USDT"]
             result=universe.queue(db,market,pool,NOW.date(),4)
             self.assertEqual(set(result),{"BTC-USD","BINANCE_SPOT:AUSDT","BYBIT_SPOT:AUSDT","OKX_SPOT:A-USDT"})
+
+    def test_bist_new_market_directory_replaces_wrong_old_source_even_same_day(self):
+        market=data.MARKETS[2]
+        day=NOW.date()
+        old="https://www.kap.org.tr/tr/bist-sirketler"
+        with engine.connect(":memory:") as db:
+            db.execute(universe.SOURCE_SCHEMA)
+            db.execute(universe.SEEN_SCHEMA)
+            db.execute("INSERT INTO listing_sources VALUES (?,?,?,?,?,NULL)",
+                       ("BIST",old,day.isoformat(),day.isoformat(),json.dumps(["MEKMD.IS","THYAO.IS"])))
+            db.execute("INSERT INTO listing_seen VALUES (?,?,?,?)",("BIST","MEKMD.IS",day.isoformat(),day.isoformat()))
+            db.execute("INSERT INTO listing_sources VALUES (?,?,?,?,?,NULL)",
+                       ("BIST",universe.BIST_ETF,day.isoformat(),day.isoformat(),json.dumps(["APGLD.IS"])))
+            with patch.object(universe,"fetch",return_value=[(universe.KAP,{"THYAO.IS","ASELS.IS"},None),
+                                                            (universe.BIST_ETF,{"APGLD.IS"},None)]) as fetch:
+                symbols,report=universe.refresh(db,market,day)
+            fetch.assert_called_once_with("BIST")
+            self.assertNotIn("MEKMD.IS",symbols)
+            self.assertIn("THYAO.IS",symbols)
+            self.assertEqual(report["historical_listing_candidates_not_price_verified"],1)
+            self.assertEqual(db.execute("SELECT count(*) FROM listing_sources WHERE source=?",(old,)).fetchone()[0],1)
+
+    def test_bist_bundled_classified_snapshot_used_if_live_kap_unavailable(self):
+        market=data.MARKETS[2]
+        with engine.connect(":memory:") as db,patch.object(universe,"fetch",return_value=[
+            (universe.KAP,None,"network error"),(universe.BIST_ETF,{"APGLD.IS"},None)]):
+            symbols,report=universe.refresh(db,market,NOW.date())
+        self.assertGreater(len(symbols),600)
+        self.assertNotIn("MEKMD.IS",symbols)
+        self.assertIn("THYAO.IS",symbols)
+        self.assertIn("bundled_snapshot",{r["status"] for r in report["sources"]})
 
     def test_new_venue_success_is_research_only(self):
         market=hs.market_for_symbol(data.MARKETS[0],"BINANCE_SPOT:BTCUSDT")

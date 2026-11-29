@@ -17,8 +17,15 @@ replacement sequences; frozen started experiments could occupy slots forever.
   queued.
 - To start PAPER, confirm the compatible strategy fingerprint, source, recorded
   central research receipt, both historical gates and matched independent
-  execution audit on current completed bars. Unsupported fractional sizing,
-  research-only source/engines and missing evidence do not imply admission.
+  execution audit on current completed bars. Unit allocations use the
+  backtesting.py fill audit; fractional allocations use an independent
+  cash/units ledger that checks net return, drawdown and completed trades.
+  Missing evidence does not imply admission. Legacy audit-pending nominations
+  (missing/previously unsupported sizing audits), and nominations from exact
+  supported native venues, enter the conditional requalification lane once.
+  Requalification uses current verified bars and independent replay; only
+  passing strategies start a future observation. Explicit mismatches, an
+  incompatible policy, or source-integrity quarantine are not reopened.
   Admission is a fresh prospective registration, not a historical PAPER result
   or another counted strategy experiment. It preserves prior test results.
 - An exact previously registered PAPER strategy is not queued again. A failed
@@ -37,6 +44,6 @@ replacement sequences; frozen started experiments could occupy slots forever.
   are unchanged. No LIVE permission, ACCEPT or invented historical observation.
 
 The Superlab research receipt is evidence review, not independent strategy ACCEPT.
-The main daily legacy engine is the currently supported PAPER executor;
-other research engine positives are visible but must obtain an executable
-forward-compatible adapter before they can be admitted.
+The ordinary daily legacy executor remains separate from the native
+conditional PAPER and evidence-short forward research lanes. They retain
+their own frozen execution policies and do not imply LIVE eligibility.

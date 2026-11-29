@@ -20,7 +20,7 @@ from . import history_sources
 NASDAQ = "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqtraded.txt"
 NASDAQ_SCREEN = "https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=10000"
 SEC = "https://www.sec.gov/files/company_tickers_exchange.json"
-KAP = "https://www.kap.org.tr/tr/bist-sirketler"
+KAP = "https://www.kap.org.tr/tr/Pazarlar"
 BIST_ETF = "https://www.borsaistanbul.com/katilim-finans/katilim-esasli-byfler"
 COINBASE = "https://api.exchange.coinbase.com/products"
 LIMITS = {"US": 40, "BIST": 32, "CRYPTO": 24}
@@ -79,12 +79,47 @@ def sec_symbols(raw):
 
 
 def kap_symbols(raw):
+    """Use the official market table, not the directory of all KAP issuers.
+
+    The issuer directory also lists brokers and debt-only companies. Their
+    company codes are not executable equity tickers. Preserve true equity
+    markets and exchange-traded funds; exclude private venture funds, debt
+    instruments and other non-equity instruments.
+    """
+    equity_markets={"YILDIZ PAZAR","ANA PAZAR","ALT PAZAR","YAKIN İZLEME PAZARI",
+                    "PİYASA ÖNCESİ İŞLEM PLATFORMU","GİRİŞİM SERMAYESİ PAZARI"}
+    fund_market="YAPILANDIRILMIŞ ÜRÜNLER VE FON PAZARI"
+    def plain(value):
+        return " ".join(html.unescape(re.sub(r"<[^>]+>"," ",value)).split())
     symbols=set()
-    for cell in re.findall(r'<a href="/tr/sirket-bilgileri/ozet/[^"]+"><div>(.*?)</div>', raw, re.S):
-        for code in re.split(r"[\s,;/]+",html.unescape(re.sub(r"<[^>]+>","",cell)).strip()):
+    market=None
+    groups=set()
+    for table_row in re.findall(r"<tr(?:\s[^>]*)?>(.*?)</tr>",raw,re.S|re.I):
+        cells=re.findall(r"<td(?:\s[^>]*)?>(.*?)</td>",table_row,re.S|re.I)
+        if len(cells)==1:
+            title=plain(cells[0])
+            # Every market header resets state, including unknown/new markets.
+            market=next((m for m in equity_markets|{fund_market}
+                         if re.fullmatch(re.escape(m)+r" \d+ Şirket / Fon Bulundu",title)),None)
+            if market:
+                groups.add(market)
+        elif market and len(cells)>=3 and plain(cells[0]).isdigit():
+            code=plain(cells[1])
+            company="/tr/sirket-bilgileri/ozet/" in cells[1]
+            fund="/tr/fon-bilgileri/ozet/" in cells[1]
+            if not ((market in equity_markets and company)
+                    or (market==fund_market and fund and "BORSA YATIRIM FONU" in plain(cells[2]).upper())):
+                continue
             if re.fullmatch(r"[A-Z][A-Z0-9]{1,9}",code):
                 symbols.add(code+".IS")
+    if not {"YILDIZ PAZAR","ANA PAZAR","ALT PAZAR"}.issubset(groups):
+        raise ValueError("KAP equity market headings missing; refusing issuer-directory fallback")
     return symbols
+
+
+def bundled_bist():
+    captured,*symbols=(REFERENCE/"bist-equity-markets.txt").read_text().splitlines()
+    return captured,set(symbols)
 
 
 def bist_etf_symbols(raw):
@@ -159,7 +194,9 @@ def refresh(db, market, today):
         db.execute("""UPDATE listing_sources SET checked='' WHERE market=? AND source=?
                     AND error='ValueError: listing response exceeds size cap'""",
                    (market.name,history_sources.LIST_ENDPOINTS["BINANCE_SPOT"]))
-    have=db.execute("SELECT count(*) FROM listing_sources WHERE market=? AND checked=?",(market.name,stamp)).fetchone()[0]
+    defined={url for url,_,_ in source_definitions(market.name)}
+    have=sum(r["source"] in defined for r in db.execute(
+        "SELECT source FROM listing_sources WHERE market=? AND checked=?",(market.name,stamp)))
     error=None
     if have<len(source_definitions(market.name)):
         try:
@@ -178,7 +215,10 @@ def refresh(db, market, today):
                 db.execute("""INSERT INTO listing_sources VALUES (?,?,?,NULL,NULL,?)
                     ON CONFLICT(market,source) DO UPDATE SET checked=excluded.checked,error=excluded.error""",
                     (market.name,url,stamp,issue))
-    rows=list(db.execute("SELECT * FROM listing_sources WHERE market=? ORDER BY source",(market.name,)))
+    # Keep obsolete directory observations for provenance, but do not keep
+    # unioning their unqualified issuer codes into today's executable universe.
+    rows=[r for r in db.execute("SELECT * FROM listing_sources WHERE market=? ORDER BY source",(market.name,))
+          if r["source"] in defined]
     catalog=set()
     sources=[]
     for row in rows:
@@ -188,11 +228,16 @@ def refresh(db, market, today):
                         "status":"live" if row["asof"]==stamp and not row["error"] else "cached" if symbols else "unavailable"})
     # Seed pre-upgrade cache only when its source did not return a fresh list.
     # Never label old candidates as live or relabel a delisted identity.
-    if legacy and legacy["symbols"] and not catalog:
+    if legacy and legacy["symbols"] and not catalog and market.name!="BIST":
         old=set(json.loads(legacy["symbols"]))
         catalog.update(old)
         if old:
             sources.append({"source":legacy["source"],"asof":legacy["asof"],"listed":len(old),"error":error,"status":"legacy_cached"})
+    if market.name=="BIST" and not any(s["source"]==KAP and s["listed"] for s in sources):
+        captured,bundle=bundled_bist()
+        catalog.update(bundle)
+        sources.append({"source":"bundled_kap_equity_markets_snapshot","asof":captured,
+                        "listed":len(bundle),"error":error,"status":"bundled_snapshot"})
     if not catalog and market.name=="US":
         captured,catalog=bundled_us()
         sources.append({"source":"bundled_nasdaq_snapshot","asof":captured,"listed":len(catalog),"error":error,"status":"bundled_snapshot"})

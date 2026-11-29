@@ -193,16 +193,37 @@ def harvest_legacy(db,now):
     A missing old validation is evaluated with real data, never inferred.
     """
     moved=0
-    rows=list(db.execute("SELECT * FROM paper_candidates WHERE status='waiting' ORDER BY nominated_asof,asset,id"))
+    # Missing or previously unsupported audits are not failed audits. The
+    # current native lane independently replays the original strategy on its
+    # exact source before registration. Never re-open explicit mismatches or
+    # an incompatible policy/source history quarantine.
+    rows=list(db.execute("""SELECT * FROM paper_candidates
+        WHERE status='waiting'
+           OR (status='audit_pending' AND reason IN ('unsupported_fractional_sizing','missing_execution_audit'))
+           OR (status='research_only' AND reason='source_not_forward_qualified')
+        ORDER BY nominated_asof,asset,id"""))
     for row in rows:
-        original=json.loads(row["record"])
+        original={}
         status="queued";reason=None
         try:
+            decoded=json.loads(row["record"])
+            if not isinstance(decoded,dict):
+                raise ValueError("legacy nomination must be an object")
+            original=decoded
             verify_record(original)
+            # Resolve the precise venue rather than substituting a different
+            # market's prices. Unsupported sources stay non-executable.
+            from . import history_sources
+            market_name,symbol=row["asset"].split(":",1)
+            market=next((m for m in data.MARKETS if m.name==market_name),None)
+            if market is None or history_sources.market_for_symbol(market,symbol).source!=row["source"]:
+                raise ValueError("legacy source is not executable for exact asset")
             d,v,train,valid=metrics_pair(original)
             if (d.get("superlab_receipt") or {}).get("status")=="INVALID_EVIDENCE" or (v.get("execution_audit") or {}).get("status")=="mismatch":
                 raise ValueError("legacy central or independent audit rejected")
-            if original["asset"]!=row["asset"] or original["source"]!=row["source"] or original["id"]!=row["id"]:
+            if (original["asset"]!=row["asset"] or original["source"]!=row["source"]
+                    or original["id"]!=row["id"] or original["version"]!=row["version"]
+                    or original["asof"]!=row["nominated_asof"]):
                 raise ValueError("legacy nomination provenance mismatch")
         except (ValueError,KeyError,TypeError,IndexError,ArithmeticError) as exc:
             status="invalid_evidence";reason=str(exc)[:220]
@@ -213,9 +234,11 @@ def harvest_legacy(db,now):
             (row["version"],row["asset"],row["id"],row["source"],original.get("family","legacy"),
              row["nominated_asof"],canonical(original),canonical({"discovery":train,"validation":valid}),
              status,reason))
-        db.execute("""UPDATE paper_candidates SET status='conditional_handoff',reason=?,checked_at=?
+        db.execute("""UPDATE paper_candidates SET status=?,reason=?,checked_at=?
             WHERE asset=? AND version=? AND id=?""",
-            ("independent uncapped conditional evaluation",now.isoformat(),row["asset"],row["version"],row["id"]))
+            ("conditional_handoff" if status=="queued" else "invalid_evidence",
+             "independent uncapped conditional evaluation" if status=="queued" else reason,
+             now.isoformat(),row["asset"],row["version"],row["id"]))
         moved+=1
     return moved
 

@@ -1,4 +1,4 @@
-"""Reference next-open fills with backtesting.py, using one share per position."""
+"""Independent next-open execution checks for unit and fractional allocations."""
 import numpy as np
 from backtesting import Backtest, Strategy
 
@@ -24,11 +24,66 @@ def replay_positions(ohlc, orders, fee):
     return stats["_trades"]
 
 
+def fractional_audit(bars, desired, fee, report):
+    """Independent cash/units ledger under the frozen proportional-fee convention.
+
+    Orders are delayed two sessions. Rebalance at the open, deduct commission
+    from pre-order equity, allocate post-fee equity, then mark the next open.
+    Liquidate at each fold boundary. No vectorized research arithmetic is called.
+    """
+    checked = round_trips = 0
+    opens = bars.open.to_numpy(dtype=float)
+    weights = desired.to_numpy(dtype=float)
+    if not np.isfinite(opens).all() or (opens <= 0).any():
+        return {"status": "mismatch", "reason": "invalid_open_price"}
+    for fold in report["folds"]:
+        start, end = bars.index.get_indexer([fold["start"], fold["end"]])
+        if not 0 <= start < end:
+            return {"status": "mismatch", "reason": "fold_dates"}
+        cash, units, peak, drawdown, previous = 1., 0., 1., 0., 0.
+        trades = 0
+        for i in range(start, end):
+            price = float(opens[i])
+            equity = cash + units * price
+            if not np.isfinite(equity) or equity <= 0:
+                return {"status": "mismatch", "reason": "invalid_equity"}
+            target = float(weights[i-2]) if i >= 2 else 0.
+            # Fees apply to the requested allocation minus the actual marked
+            # holding. The model allocates the remaining equity at this open.
+            commission = fee * abs(target * equity - units * price)
+            remaining = equity - commission
+            units = target * remaining / price
+            cash = remaining - units * price
+            if previous > 0 and target == 0:
+                trades += 1
+            previous = target
+            marked = cash + units * float(opens[i+1])
+            if i == end-1:
+                marked -= fee * units * float(opens[i+1])
+            peak = max(peak, marked)
+            drawdown = max(drawdown, 1 - marked / peak)
+        if not np.isclose(marked-1, fold["net"], atol=1e-9, rtol=1e-9):
+            return {"status": "mismatch", "reason": "net_return"}
+        if not np.isclose(drawdown, fold["drawdown"], atol=1e-9, rtol=1e-9):
+            return {"status": "mismatch", "reason": "drawdown"}
+        if trades != fold["trades"]:
+            return {"status": "mismatch", "reason": "trade_count"}
+        checked += trades
+        round_trips += trades + int(previous > 0)
+    return {"status": "matched" if round_trips else "no_trades",
+            "round_trips": round_trips, "completed_trades": checked,
+            "engine": "independent_cash_units_ledger", "sizing": "fractional"}
+
+
 def audit_validation(bars, desired, cost_bps, report):
     """Compare the full-allocation model, fold by fold, including forced final exits."""
-    if not desired.isin([0., 1.]).all():
-        return {"status": "unsupported_fractional_sizing"}
+    if (not desired.index.equals(bars.index) or not np.isfinite(desired.to_numpy()).all()
+            or (desired < 0).any() or (desired > 1).any()
+            or not np.isfinite(cost_bps) or not 0 <= 2*cost_bps < 10000):
+        return {"status": "mismatch", "reason": "invalid_exposure_or_cost"}
     fee = 2 * cost_bps / 10000
+    if not desired.isin([0., 1.]).all():
+        return fractional_audit(bars, desired, fee, report)
     checked = 0
     for fold in report["folds"]:
         start, end = bars.index.get_indexer([fold["start"], fold["end"]])

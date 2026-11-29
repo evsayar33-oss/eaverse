@@ -3,8 +3,8 @@
 ## Scope
 
 - US: union of the SEC exchange-ticker directory, Nasdaq stock screener, and Nasdaq Trader directory. Normalized ticker deduplication; not a historical point-in-time membership database.
-- BIST: KAP company codes plus Borsa Istanbul's participation ETF list (candidate Yahoo symbols; no price claim before verification).
-- Crypto: preserve original Coinbase USD identities. Add Binance Spot, Bybit Spot, OKX Spot USD/USDT/USDC pairs. Venue and quote are part of each identity, so this count is not a count of unique underlying coins. Only live spot listings are eligible; no perpetuals. New venues are research-only, never PAPER or live.
+- BIST: KAP official market-classified equity and exchange-traded fund codes plus Borsa Istanbul’s participation ETF list (candidate Yahoo symbols; no price claim before verification). Debt-only issuers, broker member codes and private funds are excluded. The 2026-11-29 classified KAP snapshot is a dated fallback, not a live listing claim. The obsolete issuer-directory cache remains available for provenance, but is not unioned into the equity catalog.
+- Crypto: preserve original Coinbase USD identities. Add Binance Spot, Bybit Spot, OKX Spot USD/USDT/USDC pairs. Venue and quote are part of each identity, so this count is not a count of unique underlying coins. Only live spot listings are eligible; no perpetuals. New venues remain research-only for ordinary PAPER; the conditional engine can independently requalify and observe exact venue identities prospectively. No live trading.
 
 Each source has an independently timestamped cached listing and error. A failure does not discard another directory or imply newly observed symbols. First/last observations are saved prospectively, not filled retrospectively. Historical candidates outside the latest directory union are counted separately; they have not automatically acquired a historical price dataset. No claims of complete delisted coverage, survivorship-free testing, or permanent equity ticker mapping.
 
