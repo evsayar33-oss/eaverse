@@ -158,3 +158,32 @@ maximum four calendar days of staleness, discovery-only lag/direction choice,
 two-observation embargo and later matched next-open reference returns against
 a same-target momentum control with round-trip costs. These are diagnostic
 research records, not executable fills or admission evidence.
+
+## Joint discrete execution and intraday extension
+
+The six new joint lanes are independent of all prior rank sequences.
+They cover the declared small (one through four terms) and deep (up to
+55 technical and the registered event-family count) combinations of
+distinct parameterized rules and event settings, including multiple
+settings of one family. Exact lanes cross these with the full registered
+risk, size and confirmation grid. Ordered sequence and weighted logic
+use factoradic ranks; filter tests each possible first rule. Unordered
+AND/OR/majority use subsets. Near-neighbor lanes use default execution
+and progress independently, to prioritize practical local variations.
+Counts are mathematical catalog ranks, not economically unique strategies.
+No catalogue is materialized. Lossless long chunk keys extend the prior
+40-digit encoding; old keys and old cursors are unchanged.
+
+The independent signed Binance V7 archive workflow also advances long-only
+spot trials for each of 1h, 2h, 3h, 4h, 6h, 8h and 12h. Only complete
+UTC groups of verified original hourly candles count. No price or trade
+is fabricated across the documented halt; the most recent contiguous
+segment is used, and omitted groups are reported. Macro dates are not
+converted into precise intraday timestamps. Matched controls, fold return
+paths, source hashes, per-lane visited/blocked/evaluated counts and a
+separate persistent evidence chain are published. This is historical
+research on the existing 2023–25 archive, not live intraday observation or
+PAPER eligibility. Spot short execution and unavailable sub-hour/equity
+intraday, point-in-time delisting/corporate action histories still require
+the appropriate independently verified data. Continuous real-number
+settings or every possible strategy expression are not a finite catalogue.

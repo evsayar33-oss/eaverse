@@ -407,6 +407,7 @@ def main():
     p.add_argument("--out", type=Path, default=Path("out/extended_flow"))
     p.add_argument("--ledger", type=Path)
     p.add_argument("--statistical-ledger", type=Path)
+    p.add_argument("--intraday-ledger", type=Path)
     args = p.parse_args()
     bars, manifests = download(args.symbol)
     report = analyze(bars, manifests, args.symbol)
@@ -422,6 +423,11 @@ def main():
         json.dumps(statistical, sort_keys=True, indent=2, allow_nan=False) + "\n",
         encoding="utf-8",
     )
+    if args.intraday_ledger:
+        from . import intraday_grid
+        intraday=intraday_grid.run(bars,manifests,args.symbol,args.intraday_ledger)
+        (args.out / "intraday_joint.json").write_text(
+            json.dumps(intraday,sort_keys=True,indent=2,allow_nan=False)+"\n",encoding="utf-8")
     if args.ledger:
         report["ledger"] = append_ledger(args.ledger, report)
     (args.out / "report.json").write_text(

@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS short_history_restarts(
 
 
 # The multi-frame addition is outside the existing mechanism signal path.
+PRE_JOINT_CATALOG_EXECUTOR_HASH="1d27b8913defb5e2c132ae68ce25d307b843fb2ec4ebd8589c9a2b58a32245a1"
 PRE_EXACT_CATALOG_EXECUTOR_HASH="ac419ec4d7fa81f34496b731fbfff7926a427d2ea66a03cc7ed27e0d467d3f6a"
 PRE_MULTIFRAME_EXECUTOR_HASH="9cf1ca0e3462e0db7eacb9afe280fb3d02ef26e920215412ce9e181654ae7877"
 
@@ -70,7 +71,7 @@ def save_trial(db,row,state,status,reason,now):
 
 def advance(db,row,bars,market,now):
     state=json.loads(row["state"]);spec=json.loads(row["spec"])
-    allowed=(executor_hash(),)
+    allowed=(executor_hash(),PRE_JOINT_CATALOG_EXECUTOR_HASH)
     if mechanisms.original_execution_spec(spec):allowed+=(PRE_MULTIFRAME_EXECUTOR_HASH,PRE_EXACT_CATALOG_EXECUTOR_HASH)
     if state["source"]!=market.source or state["cost_bps"]!=market.cost_bps or state["executor_sha256"] not in allowed:
         save_trial(db,row,state,"integrity_hold","frozen source, cost or executor changed",now);return
