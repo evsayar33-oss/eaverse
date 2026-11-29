@@ -82,6 +82,19 @@ class AdaptiveMechanisms(unittest.TestCase):
         self.assertEqual(reason,"slow_recovery")
         self.assertLess(s["size"],1)
 
+    def test_binance_catalog_query_is_bounded_and_keeps_identity(self):
+        from urllib.parse import parse_qs,urlsplit
+        from eaverse import universe
+        endpoint=history_sources.LIST_ENDPOINTS["BINANCE_SPOT"]
+        with patch.object(universe,"urlopen") as opened:
+            opened.return_value.__enter__.return_value.read.return_value=b'{"symbols":[]}'
+            self.assertEqual(universe.read_url(endpoint),'{"symbols":[]}')
+            request=opened.call_args.args[0]
+            self.assertEqual(request.full_url.split("?")[0],endpoint)
+            self.assertEqual(parse_qs(urlsplit(request.full_url).query),
+                {"permissions":["SPOT"],"showPermissionSets":["false"],"symbolStatus":["TRADING"]})
+        self.assertIn(endpoint,[row[0] for row in universe.source_definitions("CRYPTO")])
+
     def test_short_source_validation_is_not_relaxed_ohlcv(self):
         bars=self.bars.iloc[:40]
         with self.assertRaisesRegex(ValueError,"600"):data.validate(bars,bars.index)
