@@ -61,7 +61,7 @@ jobs:
           echo "EAVERSE_QS_CONTRACT_SHA=$PIN" >> "$GITHUB_ENV"
       - name: Discover, validate and advance PAPER simulations
         id: discover
-        run: python -m eaverse.engine
+        # Spend measured spare capacity on broader rotation and more trials;\n        # future PAPER bars are never backfilled.\n        run: python -m eaverse.engine --budget 48 --event-budget 12 --assets-per-market 50
       - name: Archive completed research groups
         id: archival
         continue-on-error: true

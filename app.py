@@ -7,6 +7,7 @@ import pandas as pd
 import streamlit as st
 
 from eaverse.panel import RELEASE_URL, read_public
+from eaverse.dashboard_view import summarize
 
 
 st.set_page_config(page_title="Eaverse PAPER", page_icon="📈", layout="wide")
@@ -154,6 +155,31 @@ def render_paper(item):
             st.caption(f"Son en çok 30 mumun medyan hacim tahmini: {progress['median_quote_volume_30']:,.0f} {currency}.")
 
 
+def render_overview(payload):
+    view=summarize(payload)
+    st.subheader("Karar özeti")
+    cols=st.columns(5)
+    cols[0].metric("Aktif PAPER",view["active"]);cols[1].metric("Doğrulanan PAPER",view["verified"])
+    cols[2].metric("Kabul sırasında",view["waiting"]);cols[3].metric("Koşullu izleme",view["conditional_active"])
+    cols[4].metric("Son tur yeni test",view["new_trials"])
+    if view["paused"]: st.warning(f"{view['paused']} PAPER kaydında veri kontrolü gerekiyor.")
+    elif view["new_trials"]: st.success(f"Son turda {view['new_trials']} yeni test kaydedildi; {view['tested_assets']} varlık araştırılmış durumda.")
+    else: st.info("Son turda yeni test kaydedilmedi; ayrıntılı görünümde kuyruk ve veri nedenleri incelenebilir.")
+    if view["active_entries"]:
+        st.subheader("İzlenen stratejiler")
+        st.dataframe([{"Varlık":x["asset"],"PAPER":x["sequence"],"Durum":status(x),"Başlangıç":x["start"],
+          "Son ölçüm":x.get("cursor") or "—","Net":pct(((x.get("progress") or {}).get("stats") or x.get("result") or {}).get("net"),signed=True)}
+          for x in view["active_entries"]],hide_index=True)
+        index=st.selectbox("PAPER ayrıntısı",range(len(view["active_entries"])),format_func=lambda i:f"{view['active_entries'][i]['asset']} · PAPER #{view['active_entries'][i]['sequence']}")
+        render_paper(view["active_entries"][index])
+    else: st.info("Şu anda aktif PAPER kaydı yok.")
+    tracked=[x for x in view["conditional_records"] if x.get("status") in ("conditional_active","conditional_completed_positive","conditional_completed_failed")]
+    if tracked:
+        st.subheader("Koşullu izleme sonuçları");st.dataframe(pd.DataFrame(tracked[:50]),hide_index=True)
+    with st.expander("Bekleyen ve durdurulan işler"):
+        st.dataframe([{"Neden":k,"Adet":v} for k,v in view["blockers"].items()],hide_index=True)
+
+
 def render_panel(payload):
     entries = payload["entries"]
     published = datetime.fromisoformat(payload["published_at"])
@@ -163,6 +189,12 @@ def render_panel(payload):
     source = st.columns(2)
     source[0].link_button("Araştırma çalışması", payload["run_url"])
     source[1].link_button("Kayıt kaynağı", RELEASE_URL)
+
+    mode=st.radio("Görünüm",["Özet","Ayrıntılı araştırma"],horizontal=True,
+                  help="Özet günlük karar ekranıdır; teknik sayaçlar ayrıntılı görünümde kalır.")
+    if mode=="Özet":
+        render_overview(payload)
+        return
 
     research = payload.get("research")
     st.subheader("Araştırma sayacı")

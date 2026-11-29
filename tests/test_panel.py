@@ -31,9 +31,12 @@ class PanelTests(unittest.TestCase):
             feed.write_text(json.dumps(snapshot))
             with patch.dict("os.environ", {"EAVERSE_DASHBOARD_FILE": str(feed)}):
                 app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
-            self.assertFalse(app.exception)
-            self.assertEqual(app.metric[0].value, "3")
-            self.assertIn("2 teknik", app.success[0].value)
+                self.assertFalse(app.exception)
+                self.assertEqual(app.radio[0].value, "Özet")
+                app.radio[0].set_value("Ayrıntılı araştırma").run()
+                self.assertFalse(app.exception)
+                self.assertEqual(app.metric[0].value, "3")
+                self.assertIn("2 teknik", app.success[0].value)
 
     def test_trade_statistics_include_explicit_exit_fees(self):
         returns = pd.Series([0.10, -0.02, -0.05, -0.01, 0.0])
@@ -75,19 +78,24 @@ class PanelTests(unittest.TestCase):
             feed.write_text(json.dumps(snapshot))
             with patch.dict("os.environ", {"EAVERSE_DASHBOARD_FILE": str(feed)}):
                 app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
-            self.assertFalse(app.exception)
-            self.assertEqual([tab.label for tab in app.tabs], ["Güncel PAPER", "İzleme öncesi backtest"])
-            discovery = next(d.value for d in app.dataframe if "Keşif net" in d.value.columns)
-            self.assertIn("+12,00%", discovery["Keşif net"].values)
-            history = next(d.value for d in app.dataframe if "Süre" in d.value.columns and
-                           any("366 takvim günü" in str(v) for v in d.value["Süre"]))
-            self.assertIn("366 takvim günü", history.iloc[0]["Süre"])
-            self.assertEqual(history.iloc[1]["Süre"], "Kayıt yok")
-            self.assertEqual(paper["execution_model"]["max_leverage"], 1)
-            self.assertTrue(any("Kaldıraç: en fazla 1×" in item.value for item in app.info))
-            self.assertIn("Net getiri", [item.label for item in app.metric])
-            self.assertEqual(snapshot["research"]["total_trials"], 0)
-            self.assertEqual(app.metric[0].value, "0")
+                self.assertFalse(app.exception)
+                self.assertEqual(app.radio[0].value, "Özet")
+                self.assertEqual(app.metric[0].label, "Aktif PAPER")
+                self.assertEqual(app.metric[0].value, "1")
+                app.radio[0].set_value("Ayrıntılı araştırma").run()
+                self.assertFalse(app.exception)
+                self.assertEqual([tab.label for tab in app.tabs], ["Güncel PAPER", "İzleme öncesi backtest"])
+                discovery = next(d.value for d in app.dataframe if "Keşif net" in d.value.columns)
+                self.assertIn("+12,00%", discovery["Keşif net"].values)
+                history = next(d.value for d in app.dataframe if "Süre" in d.value.columns and
+                               any("366 takvim günü" in str(v) for v in d.value["Süre"]))
+                self.assertIn("366 takvim günü", history.iloc[0]["Süre"])
+                self.assertEqual(history.iloc[1]["Süre"], "Kayıt yok")
+                self.assertEqual(paper["execution_model"]["max_leverage"], 1)
+                self.assertTrue(any("Kaldıraç: en fazla 1×" in item.value for item in app.info))
+                self.assertIn("Net getiri", [item.label for item in app.metric])
+                self.assertEqual(snapshot["research"]["total_trials"], 0)
+                self.assertEqual(app.metric[0].value, "0")
 
     def test_advanced_trials_and_persistent_error_are_visible(self):
         with tempfile.TemporaryDirectory() as work:
