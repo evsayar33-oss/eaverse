@@ -36,7 +36,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          PIN='b5ca02a12d58730ac29b84badef8601b898540fe'
+          PIN='4370e7d21cba32035489e65339782ff65351d2f4'
           LAB="$RUNNER_TEMP/quant-mesh-engine"
           git init -q "$LAB"
           git -C "$LAB" remote add origin https://github.com/evsayar33-oss/quant_superlab.git
@@ -59,6 +59,9 @@ jobs:
             mkdir -p "$RUNNER_TEMP/native-release"
             gh release download research-state-v1 --pattern "$PANEL" --dir "$RUNNER_TEMP/native-release" --clobber
             test -s "$RUNNER_TEMP/native-release/$PANEL"
+            [[ "$PANEL" =~ ^paper-panel-[0-9]{12}-[0-9]{4}-([0-9a-f]{64})\.json$ ]]
+            EXPECTED="${BASH_REMATCH[1]}"
+            printf '%s  %s\n' "$EXPECTED" "$RUNNER_TEMP/native-release/$PANEL" | sha256sum --check -
             cp "$RUNNER_TEMP/native-release/$PANEL" "$RUNNER_TEMP/eaverse_paper_panel.json"
             echo "MESH_RELEASE_PANEL=$RUNNER_TEMP/eaverse_paper_panel.json" >> "$GITHUB_ENV"
           else
