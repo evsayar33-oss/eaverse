@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import capacity_policy, cohort, combination_focus, combination_research, conditional_paper, coverage, cross_asset_research, data, events, foundry, history_sources, indicator_research, model_research, paper_admission, paper_archive, qualification, reference, research, universe
+from . import capacity_policy, cohort, combination_focus, combination_research, confluence_research, conditional_paper, coverage, cross_asset_research, data, events, foundry, history_sources, indicator_research, model_research, paper_admission, paper_archive, qualification, reference, research, universe
 
 
 SCHEMA = """
@@ -92,6 +92,7 @@ def connect(path):
     db.executescript(SCHEMA)
     db.executescript(paper_admission.SCHEMA)
     db.executescript(conditional_paper.SCHEMA)
+    db.executescript(confluence_research.SCHEMA)
     return db
 
 
@@ -588,6 +589,18 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
                         # Valid current bars can support independent research even
                         # when the frozen PAPER history cannot be reproduced.
                         result = discover(db, asset, market, bars, now, budget)
+                        # Every successfully fetched asset gets role-aware research,
+                        # independent of the single-asset generic combination focus.
+                        db.execute("SAVEPOINT role_confluence")
+                        try:
+                            result["role_confluence"] = confluence_research.run_asset(
+                                db,asset,market,bars,general_deadline)
+                        except Exception as exc:
+                            db.execute("ROLLBACK TO role_confluence")
+                            result["role_confluence"]={"error":f"{type(exc).__name__}: {exc}"[:300]}
+                            print(f"Role confluence error for {asset}: {exc}",flush=True)
+                        finally:
+                            db.execute("RELEASE role_confluence")
                         if paper_error:
                             result["paper_error"] = paper_error
                         if event_budget:
@@ -767,6 +780,8 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
         report["conditional_paper"]={**conditional_paper.summary(db),"old_candidates_harvested":native_harvested,
             "new_candidates_harvested":native_new,"legacy_handoff":legacy_handoff,"risk_policy_migrated":native_migrated,"archive_recovery":native_archive_recovery,"this_run":native_result}
     report["new_coverage_debt_trials"] = db.execute("SELECT COUNT(*) FROM attempts WHERE version=? AND rowid>?", (coverage.VERSION, first_technical)).fetchone()[0]
+    report["role_confluence"] = confluence_research.summary(db)
+    report["new_role_confluence_trials"] = db.execute("SELECT COUNT(*) FROM attempts WHERE version=? AND rowid>?", (confluence_research.VERSION, first_technical)).fetchone()[0]
     report["new_combination_trials"] = db.execute("SELECT COUNT(*) FROM attempts WHERE version=? AND rowid>?", (combination_research.VERSION, first_technical)).fetchone()[0]
     report["combination_trials"] = db.execute("SELECT COUNT(*) FROM attempts WHERE version=?", (combination_research.VERSION,)).fetchone()[0]
     report["combination_coverage"] = combination_research.summary(db)
