@@ -32,6 +32,7 @@ FAILED=PREFIX+"failed"
 INSUFFICIENT=PREFIX+"insufficient"
 EXCLUDED=PREFIX+"excluded"
 WAITING=(QUEUED,PREFIX+"waiting_source",PREFIX+"waiting_history",PREFIX+"waiting_calendar")
+PRE_JOINT_CATALOG_EXECUTOR_HASH="27f4795eea6b1542c1791642c59ef44cc66262d1fbe6d2536b6fa2340e0e7a3b"
 PRE_EXACT_CATALOG_EXECUTOR_HASH="b24309ade278f2c953d46c6b415ca63b0a03b48cd4c4dbf5c022797bc239ad40"
 PRE_MULTIFRAME_EXECUTOR_HASH="696034cdd315fb109202a960bf3e9e6f5efd9edffd23bd0c27f7362f84bdb383"
 TARGET=90
@@ -143,7 +144,7 @@ def executor_hash():
 
 
 def executor_compatible(row,state):
-    if state["executor_sha256"]==executor_hash():
+    if state["executor_sha256"] in (executor_hash(),PRE_JOINT_CATALOG_EXECUTOR_HASH):
         return True
     # The old byte-exact executor is compatible only for previously supported
     # specifications; new higher-frame rules must carry a new registration.

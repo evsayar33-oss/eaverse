@@ -7,7 +7,7 @@ upper bound so new work cannot indefinitely move the retry frontier.
 from __future__ import annotations
 
 CHUNK = 1024
-WIDTH = 40  # Much larger than every finite catalog rank; checked, never truncated.
+WIDTH = 40  # Preserve the original byte-exact keys. Long keys sort afterward.
 DEBT = """CREATE TABLE IF NOT EXISTS combination_debt_bits(
  asset TEXT NOT NULL,frame TEXT NOT NULL,lane TEXT NOT NULL,version TEXT NOT NULL,
  chunk TEXT NOT NULL,reason TEXT NOT NULL,bits BLOB NOT NULL,count INTEGER NOT NULL,
@@ -29,9 +29,22 @@ def chunk_key(rank):
         raise ValueError("negative debt rank")
     chunk, offset = divmod(rank, CHUNK)
     key = str(chunk).zfill(WIDTH)
-    if len(key) != WIDTH:
-        raise OverflowError("combination debt exceeds chunk key width")
+    if len(key)>WIDTH:
+        # Tilde sorts after decimal keys. Length prefix preserves numeric
+        # ordering across different long decimal lengths.
+        key=f"~{len(key):06d}:{key}"
     return key, offset
+
+
+def chunk_number(key):
+    if key.startswith("~"):
+        length,raw=key[1:].split(":",1)
+        if len(raw)<=WIDTH or length!=f"{len(raw):06d}" or str(int(raw))!=raw:
+            raise ValueError("invalid long chunk key")
+        return int(raw)
+    if len(key)!=WIDTH or not key.isascii() or not key.isdecimal():
+        raise ValueError("invalid legacy chunk key")
+    return int(key)
 
 
 def decode(bits):
@@ -111,7 +124,7 @@ def next_blocked(db,args,start,stop):
         if not value:
             continue
         bit=(value & -value).bit_length()-1
-        rank=int(key)*CHUNK+bit
+        rank=chunk_number(key)*CHUNK+bit
         return rank if rank<stop else None
     return None
 

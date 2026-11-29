@@ -7,6 +7,8 @@ on:
     paths:
       - '.github/workflows/extended_flow_lab.yml'
       - 'eaverse/extended_flow.py'
+      - 'eaverse/intraday_grid.py'
+      - 'tests/test_intraday_grid.py'
       - 'eaverse/early_flow.py'
       - 'eaverse/source_council.py'
       - 'eaverse/cross_venue_reference.py'
@@ -21,6 +23,8 @@ on:
     paths:
       - '.github/workflows/extended_flow_lab.yml'
       - 'eaverse/extended_flow.py'
+      - 'eaverse/intraday_grid.py'
+      - 'tests/test_intraday_grid.py'
       - 'eaverse/early_flow.py'
       - 'eaverse/source_council.py'
       - 'eaverse/cross_venue_reference.py'
@@ -60,6 +64,7 @@ jobs:
       - name: Test historical source, no-future-leakage and evidence chain
         run: |
           python -m unittest discover -s tests -p 'test_extended_flow.py' -v
+          python -m unittest discover -s tests -p 'test_intraday_grid.py' -v
           python -m unittest discover -s tests -p 'test_empirical_trials.py' -v
           python -m unittest discover -s tests -p 'test_source_council.py' -v
           python -m unittest discover -s tests -p 'test_cross_venue_reference.py' -v
@@ -125,6 +130,7 @@ jobs:
           python -m eaverse.extended_flow --symbol "${{ matrix.symbol }}" \
             --ledger "$V7_EVIDENCE_ROOT/observations/extended_flow/studies.jsonl" \
             --statistical-ledger "$V7_EVIDENCE_ROOT/observations/extended_flow/statistical_trials.jsonl" \
+            --intraday-ledger "$V7_EVIDENCE_ROOT/observations/extended_flow/intraday_joint.jsonl" \
             --out out/extended_flow
           python - <<'PY'
           import json, os
@@ -169,6 +175,11 @@ jobs:
                       "; DSR: " + str(stats["dsr"].get("dsr")) +
                       ". HISTORICAL RESEARCH ONLY; zero additional PAPER authority.\\n")
           PY
+      - name: Independently review intraday joint evidence
+        uses: ./.github/actions/superlab-report
+        with:
+          report: out/extended_flow/intraday_joint.json
+          receipt: out/extended_flow/superlab_intraday.json
       - name: Persist complete aggregated source and strategy study, never vendor data
         shell: bash
         run: |
@@ -176,7 +187,7 @@ jobs:
           ROOT="$V7_EVIDENCE_ROOT"
           git -C "$ROOT" config user.name 'github-actions[bot]'
           git -C "$ROOT" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git -C "$ROOT" add observations/extended_flow/studies.jsonl observations/extended_flow/statistical_trials.jsonl
+          git -C "$ROOT" add observations/extended_flow/studies.jsonl observations/extended_flow/statistical_trials.jsonl observations/extended_flow/intraday_joint.jsonl
           if git -C "$ROOT" diff --cached --quiet; then
             echo 'UNCHANGED_ARCHIVE_AND_POLICY_NO_NEW_EVIDENCE' >> "$GITHUB_STEP_SUMMARY"
           else
@@ -205,6 +216,8 @@ jobs:
             out/extended_flow/superlab_statistics.json
             out/extended_flow/statistical_audit.json
             out/extended_flow/statistical_trials.json
+            out/extended_flow/intraday_joint.json
+            out/extended_flow/superlab_intraday.json
           if-no-files-found: warn
           retention-days: 90
 

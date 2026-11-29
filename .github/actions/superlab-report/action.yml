@@ -22,7 +22,7 @@ runs:
           exit 0
         fi
         ROOT="$RUNNER_TEMP/eaverse-common-gate"
-        PIN='9517b971e92b18cf551e61682825e9e25fa802c7'
+        PIN='944c083046ad2508073e379beaab9a8a33144770'
         if ! test -d "$ROOT/.git"; then
           git init -q "$ROOT"
           git -C "$ROOT" remote add origin https://github.com/evsayar33-oss/quant_superlab.git

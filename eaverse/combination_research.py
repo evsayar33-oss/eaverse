@@ -15,7 +15,7 @@ from functools import lru_cache
 import numpy as np
 import pandas as pd
 
-from . import combination_debt, coverage, data, events, foundry, indicator_bank as bank, research, surface, parameter_grid
+from . import combination_debt, coverage, data, events, foundry, indicator_bank as bank, research, surface, parameter_grid, joint_grid
 
 VERSION = "coverage-combinations-v1"
 BANK = tuple("bank:"+n for n in bank.FAMILIES)
@@ -23,10 +23,10 @@ LEGACY = tuple("legacy:"+n for n in foundry.FAMILIES)
 FAMILIES = BANK+LEGACY
 FRAMES = ("1d","1w")
 ORIGINAL_TECH_LANES = ("bank_pair","cross_pair","single","legacy_pair","same_family","triple","medium","higher","technical_settings")
-TECH_LANES = ORIGINAL_TECH_LANES+parameter_grid.TECH
+TECH_LANES = ORIGINAL_TECH_LANES+parameter_grid.TECH+joint_grid.TECH
 ORIGINAL_EVENT_LANES = ("mixed_pair","event_single","event_pair","mixed_small","event_higher","mixed_higher","event_settings")
 EXACT_EVENTS=("event_parameter_exact","event_parameter_pair","mixed_parameter_pair")
-EVENT_LANES=ORIGINAL_EVENT_LANES+EXACT_EVENTS
+EVENT_LANES=ORIGINAL_EVENT_LANES+EXACT_EVENTS+joint_grid.EVENT
 MARKET_EVENTS = ("PRICE_UP_SHOCK","PRICE_DOWN_SHOCK","GAP_UP","GAP_DOWN","VOLUME_SPIKE",
                  "VOLATILITY_EXPANSION","VOLATILITY_CONTRACTION","BREAKOUT_HIGH","BREAKDOWN_LOW",
                  "TREND_REVERSAL_UP","TREND_REVERSAL_DOWN","DRAWDOWN")
@@ -34,9 +34,9 @@ LANES = TECH_LANES+EVENT_LANES
 CORE_LANES = ("single","bank_pair","cross_pair","legacy_pair","same_family",
               "event_single","event_pair","mixed_pair")
 TECH_SCHEDULE = ("bank_pair","cross_pair","single","legacy_pair","same_family","triple",
-                 "bank_pair","cross_pair","medium","single","legacy_pair","higher","technical_settings")+parameter_grid.TECH
+                 "bank_pair","cross_pair","medium","single","legacy_pair","higher","technical_settings")+parameter_grid.TECH+joint_grid.TECH
 EVENT_SCHEDULE = ("mixed_pair","event_single","event_pair","mixed_small","mixed_pair",
-                  "event_higher","event_single","mixed_higher","event_settings")+EXACT_EVENTS
+                  "event_higher","event_single","mixed_higher","event_settings")+EXACT_EVENTS+joint_grid.EVENT
 SETTINGS = ("technical_settings","event_settings")
 MIN_BARS = 120
 MIN_EVENTS = 3
@@ -134,6 +134,8 @@ def layer_counts(frame,lane):
 def total(frame,lane):
     if lane in parameter_grid.TECH: return parameter_grid.total(frame,lane)
     if lane in EXACT_EVENTS: return exact_event_total(frame,lane)
+    if lane in (*joint_grid.TECH,*joint_grid.EVENT):
+        return joint_grid.total(frame,lane,len(event_parameter_catalog(frame)),len(event_names(frame)))
     return sum(layer_counts(frame,lane)) if lane not in SETTINGS else None
 
 
@@ -216,6 +218,8 @@ def make_rule(frame,key,rng,default):
 def plan(asset,frame,lane,position):
     if lane in parameter_grid.TECH: return parameter_grid.plan(asset,frame,lane,position,permute,legacy_default)
     if lane in EXACT_EVENTS: return exact_event_plan(asset,frame,lane,position)
+    if lane in (*joint_grid.TECH,*joint_grid.EVENT):
+        return joint_grid.plan(asset,frame,lane,position,event_parameter_catalog(frame),len(event_names(frame)))
     rng=random.Random(research.digest([VERSION,asset,frame,lane,str(position)]))
     varied=lane in SETTINGS
     if varied:
@@ -595,7 +599,7 @@ def summary(db):
         count=registered[f]
         covered=item["covered_templates"]
         item.update(exact_setting_lanes={l:{"registered":str(total(f,l)), "visited":str(cursor(db,a,f,l)),
-                                      "blocked":pending.get((a,f,l),0)} for l in (*parameter_grid.TECH,*EXACT_EVENTS)},
+                                      "blocked":pending.get((a,f,l),0)} for l in (*parameter_grid.TECH,*EXACT_EVENTS,*joint_grid.TECH,*joint_grid.EVENT)},
                     registered_templates=str(count),covered_templates=str(covered),
                     not_covered=str(count-covered),unvisited_templates=str(count-covered-item["blocked"]),
                     core_registered=core[f],core_not_covered=core[f]-item["core_covered"],
