@@ -12,6 +12,7 @@ from datetime import timedelta
 from itertools import zip_longest
 from pathlib import Path
 from urllib.request import Request, urlopen
+from urllib.parse import urlencode
 
 from . import history_sources
 
@@ -32,6 +33,10 @@ def bundled_us():
 
 
 def read_url(url):
+    # Keep the existing provider cache identity. Request only current public
+    # spot instruments; the permission matrix can otherwise exceed 12 MiB.
+    if url==history_sources.LIST_ENDPOINTS["BINANCE_SPOT"]:
+        url+="?"+urlencode({"permissions":"SPOT","showPermissionSets":"false","symbolStatus":"TRADING"})
     request = Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; Eaverse research)"})
     with urlopen(request, timeout=12) as response:
         raw=response.read(history_sources.MAX_RESPONSE+1)
@@ -148,6 +153,12 @@ def refresh(db, market, today):
         if inserted.rowcount:
             db.executemany("INSERT OR IGNORE INTO listing_seen VALUES (?,?,?,?)",
                 [(market.name,s,legacy["asof"],legacy["asof"]) for s in json.loads(legacy["symbols"])])
+    if market.name=="CRYPTO":
+        # Retry a previous oversized unfiltered response immediately on this
+        # rollout, even if today's old request was already cached as failed.
+        db.execute("""UPDATE listing_sources SET checked='' WHERE market=? AND source=?
+                    AND error='ValueError: listing response exceeds size cap'""",
+                   (market.name,history_sources.LIST_ENDPOINTS["BINANCE_SPOT"]))
     have=db.execute("SELECT count(*) FROM listing_sources WHERE market=? AND checked=?",(market.name,stamp)).fetchone()[0]
     error=None
     if have<len(source_definitions(market.name)):

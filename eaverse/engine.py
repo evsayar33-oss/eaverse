@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import capacity_policy, cohort, combination_focus, combination_research, confluence_research, conditional_paper, coverage, cross_asset_research, data, events, foundry, history_sources, indicator_research, model_research, paper_admission, paper_archive, qualification, reference, research, universe
+from . import capacity_policy, cohort, combination_focus, combination_research, confluence_research, conditional_paper, coverage, cross_asset_research, data, events, foundry, history_sources, indicator_research, mechanism_research, short_history, model_research, paper_admission, paper_archive, qualification, reference, research, universe
 
 
 SCHEMA = """
@@ -93,6 +93,8 @@ def connect(path):
     db.executescript(paper_admission.SCHEMA)
     db.executescript(conditional_paper.SCHEMA)
     db.executescript(confluence_research.SCHEMA)
+    db.executescript(mechanism_research.SCHEMA)
+    db.executescript(short_history.SCHEMA)
     return db
 
 
@@ -363,7 +365,7 @@ def discover(db, asset, market, bars, now, budget):
 
 def fetch_bars(market, symbol, now):
     try:
-        return history_sources.load(market, symbol, now), None
+        return history_sources.load(market, symbol, now, minimum=1), None
     except Exception as exc:
         # The provider can raise transport and parsing errors from several libraries.
         # Strategy/evidence errors are handled separately and never hidden here.
@@ -381,8 +383,8 @@ def process_native_backlog(db,market_names,aligned_panel,aligned_markets,dates,c
         # Interleave active observations and new work; neither can monopolize data.
         ordered=[]
         from itertools import zip_longest
-        for a,b in zip_longest(active,pending):
-            for symbol in (a,b):
+        for a,b,c in zip_longest(active,pending,short_history.priority_assets(db,name,now.date())):
+            for symbol in (a,b,c):
                 if symbol and symbol not in ordered:
                     ordered.append(symbol)
         # Materialize while this market/name is bound. A deferred generator
@@ -407,9 +409,16 @@ def process_native_backlog(db,market_names,aligned_panel,aligned_markets,dates,c
             asset=f"{m.name}:{s}"
             if error:
                 conditional_paper.observe_unavailable(db,asset,error,now)
+                short_history.note_unavailable(db,asset,error,now)
                 failed+=1
             else:
-                aligned_panel[asset]=bars;aligned_markets[asset]=m;fetched+=1
+                short_history.observe(db,asset,m,bars,now)
+                if len(bars)>=600:
+                    aligned_panel[asset]=bars;aligned_markets[asset]=m
+                else:
+                    short_history.record_coverage(db,asset,m,bars,now)
+                    conditional_paper.observe_unavailable(db,asset,"fewer than 600 completed bars; prospective research",now)
+                fetched+=1
     result=conditional_paper.run(db,aligned_panel,aligned_markets,dates,cutoffs,now,
                                  seconds=max(1,seconds-(time.monotonic()-started)))
     return {**result,"data_only_fetched":fetched,"data_only_unavailable":failed,
@@ -482,7 +491,7 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
             catalogs[market.name] = symbols
             queues.append((market, selected))
             market_reports[market.name] = {**listing, "universe": len(symbols), "scheduled": len(selected),
-                                          "screened": 0, "unavailable": 0,
+                                          "screened": 0, "short_history":0, "unavailable": 0,
                                           "insufficient_history": 0, "failure_reasons": {}}
         focus_asset,focus_mode=combination_focus.select(db,catalogs,now.date())
         if focus_asset:
@@ -528,8 +537,9 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
         elif focus_data[2] is not None:
             delay=7 if any(term in focus_data[2] for term in ("fewer than 600","insufficient Coinbase history")) else 1
             with db:
-                stamp=combination_focus.release(db,focus_asset,"waiting_source",now.date(),delay)
-            report["combination_focus_slice"]={"asset":focus_asset,"status":"waiting_source",
+                status="waiting_long_history" if "prospective research only" in focus_data[2] else "waiting_source"
+                stamp=combination_focus.release(db,focus_asset,status,now.date(),delay)
+            report["combination_focus_slice"]={"asset":focus_asset,"status":status,
                                                "reason":focus_data[2],"foundation_total":stamp}
         else:
             market,bars,_=focus_data
@@ -562,11 +572,27 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
             paper_remaining.discard(asset)
             if asset==focus_asset:
                 focus_data=(market,bars,failure)
+            if failure is None and len(bars)<600:
+                with db:
+                    observation=short_history.observe(db,asset,market,bars,now)
+                    short_history.record_coverage(db,asset,market,bars,now)
+                    universe.record(db,market.name,symbol,now,None)
+                    reason="fewer than 600 completed bars; prospective research only"
+                    conditional_paper.observe_unavailable(db,asset,reason,now)
+                    if tracked:
+                        db.execute("INSERT OR REPLACE INTO paper_data_issues VALUES (?,?)",(asset,reason))
+                    if tracked or symbol in market.symbols:health(db,asset,reason if tracked else None)
+                report["assets"][asset]={"coverage":"short_history","prospective":observation}
+                market_reports[market.name]["short_history"]+=1
+                if asset==focus_asset:focus_data=(market,None,reason)
+                print(asset,"valid short history:",len(bars),flush=True)
+                continue
             if failure is None:
                 aligned_panel[asset] = bars
                 aligned_markets[asset] = market
                 try:
                     with db:
+                        short_history.observe(db,asset,market,bars,now)
                         paper, paper_error = None, None
                         db.execute("SAVEPOINT paper_update")
                         try:
@@ -601,6 +627,15 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
                             print(f"Role confluence error for {asset}: {exc}",flush=True)
                         finally:
                             db.execute("RELEASE role_confluence")
+                        db.execute("SAVEPOINT mechanism_research")
+                        try:
+                            result["mechanism_research"]=mechanism_research.run_asset(db,asset,market,bars,general_deadline)
+                        except Exception as exc:
+                            db.execute("ROLLBACK TO mechanism_research")
+                            result["mechanism_research"]={"error":f"{type(exc).__name__}: {exc}"[:300]}
+                            print(f"Mechanism research error for {asset}: {exc}",flush=True)
+                        finally:
+                            db.execute("RELEASE mechanism_research")
                         if paper_error:
                             result["paper_error"] = paper_error
                         if event_budget:
@@ -681,6 +716,7 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
                 with db:
                     universe.record(db, market.name, symbol, now, status)
                     conditional_paper.observe_unavailable(db,asset,failure,now)
+                    short_history.note_unavailable(db,asset,failure,now)
                     if tracked:
                         db.execute("INSERT OR REPLACE INTO paper_data_issues VALUES (?,?)", (asset, failure))
                     if tracked or symbol in market.symbols:
@@ -708,7 +744,7 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
         for r in rows:
             counts[r["source"]]=counts.get(r["source"],0)+1
         report["history_summary"][name]={
-            "validated_assets":len(rows),"oldest_verified_bar":min((r["first_bar"] for r in rows),default=None),
+            "validated_assets":len(rows),"short_validated_assets":sum(r["bars"]<600 for r in rows),"oldest_verified_bar":min((r["first_bar"] for r in rows),default=None),
             "largest_validated_series":max((r["bars"] for r in rows),default=0),
             "over_six_years":sum((datetime.fromisoformat(r["last_bar"])-datetime.fromisoformat(r["first_bar"])).days>2192 for r in rows),
             "by_source":counts,"last_observation_only":True}
@@ -716,7 +752,7 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
     with db:
         for name, outcome in market_reports.items():
             market_error=None
-            if not outcome["screened"] and outcome["unavailable"]:
+            if not (outcome["screened"] or outcome["short_history"]) and outcome["unavailable"]:
                 short=outcome["insufficient_history"]
                 other=outcome["unavailable"]-short
                 reasons=sorted(outcome["failure_reasons"].items(),key=lambda r:(-r[1],r[0]))
@@ -725,7 +761,7 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
                               f"{other} veri/bütünlük sorunu. {detail}")[:450]
             # No scheduled/attempted symbol is not proof that a failed
             # market recovered. Preserve the existing failure episode.
-            if outcome["screened"] or outcome["unavailable"]:
+            if outcome["screened"] or outcome["short_history"] or outcome["unavailable"]:
                 health(db, f"market:{name}", market_error)
     if daily_report:
         events.write_daily(daily_report, daily_records)
@@ -780,6 +816,9 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
         report["conditional_paper"]={**conditional_paper.summary(db),"old_candidates_harvested":native_harvested,
             "new_candidates_harvested":native_new,"legacy_handoff":legacy_handoff,"risk_policy_migrated":native_migrated,"archive_recovery":native_archive_recovery,"this_run":native_result}
     report["new_coverage_debt_trials"] = db.execute("SELECT COUNT(*) FROM attempts WHERE version=? AND rowid>?", (coverage.VERSION, first_technical)).fetchone()[0]
+    report["mechanism_research"]=mechanism_research.summary(db)
+    report["short_history"]=short_history.summary(db)
+    report["new_mechanism_trials"]=db.execute("SELECT count(*) FROM attempts WHERE version=? AND rowid>?",(mechanism_research.VERSION,first_technical)).fetchone()[0]
     report["role_confluence"] = confluence_research.summary(db)
     report["new_role_confluence_trials"] = db.execute("SELECT COUNT(*) FROM attempts WHERE version=? AND rowid>?", (confluence_research.VERSION, first_technical)).fetchone()[0]
     report["new_combination_trials"] = db.execute("SELECT COUNT(*) FROM attempts WHERE version=? AND rowid>?", (combination_research.VERSION, first_technical)).fetchone()[0]

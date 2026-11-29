@@ -26,7 +26,7 @@ def choose(db, budget_ceiling, event_ceiling, asset_ceiling):
             "median_elapsed_seconds":round(elapsed,1),"median_completion_ratio":round(completion,3)}
 
 def record(db,stamp,elapsed,markets,deferred,new_trials,settings):
-    scheduled=sum(x.get("scheduled",0) for x in markets.values());screened=sum(x.get("screened",0) for x in markets.values())
+    scheduled=sum(x.get("scheduled",0) for x in markets.values());screened=sum(x.get("screened",0)+x.get("short_history",0) for x in markets.values())
     db.execute(SCHEMA)
     db.execute("INSERT OR REPLACE INTO run_capacity VALUES (?,?,?,?,?,?,?,?,?)",
         (stamp,elapsed,scheduled,screened,deferred,new_trials,settings["budget"],settings["event_budget"],settings["assets_per_market"]))
