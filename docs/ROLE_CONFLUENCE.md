@@ -30,6 +30,11 @@ rotation, not just the one asset selected by generic combination focus.
   Ichimoku/RSI, Supertrend/StochRSI, MACD/CCI and other explicit role pairs
   begin the search. Trend break, opposite trend and trigger reversal are
   independent exits; these hypotheses need no EMA stack.
+* A dedicated protective-control lane tests a finite set of preregistered
+  ATR-stop, take-profit, trailing, max-hold, fractional exposure, staged
+  entry and alternative-exit overlays on priority EMA and non-EMA hypotheses.
+  These are independent tests, not a looser recovery gate or selective
+  re-testing of prior validation winners.
 * Like Tier-1's timeframe confluence approach, compare strict HTF confirmation
   against a weighted grade. The daily entry uses the previous completed week;
   the weekly entry uses the previous completed month; no partial higher

@@ -113,6 +113,21 @@ class RoleConfluenceTests(unittest.TestCase):
             original=dict(db.execute("SELECT * FROM attempts WHERE id=?",(ident,)).fetchone())
             self.assertEqual(conditional_paper.verify_record(original),spec)
 
+    def test_protective_control_lane_frozen_and_nonredundant(self):
+        bars=random_bars(1000)
+        keys=set()
+        for rank in range(c.total("protective")):
+            spec=c.plan("US:A","1d","protective",rank)
+            self.assertEqual(spec,c.plan("US:A","1d","protective",rank))
+            self.assertTrue(spec["risk"]["stop"] is not None or spec["risk"]["tp"] is not None or
+                            spec["risk"]["trail"] is not None or spec["risk"]["max_hold"] is not None or spec["size"]<1)
+            keys.add(research.digest(spec))
+        self.assertGreater(len(keys),c.total("protective")*.9)
+        with engine.connect(":memory:") as db:
+            for rank in range(8):
+                spec=c.plan("US:A","1d","protective",rank)
+                self.assertEqual(c.evaluate(db,"US:A",data.MARKETS[1],bars,spec,"protective")[0],"evaluated")
+
     def test_actual_return_paths_and_new_engine_paper_replay(self):
         # Alternating long directional waves, no future labels.
         increments=np.tile(np.r_[np.full(125,.012),np.full(125,-.012)],10)

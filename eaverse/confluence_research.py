@@ -33,7 +33,7 @@ FAMILIES = combo.BANK + combo.LEGACY
 CURATED = (("bank:supertrend","bank:rsi"), ("bank:wavetrend","bank:stochastic_rsi"),
            ("bank:ichimoku","bank:cmf","bank:adx"), ("bank:bollinger","bank:cci","bank:rsi"),
            tuple("bank:"+x for x in bank.REQUESTED), ("legacy:obv","bank:macd","bank:mfi"))
-LANES = ("foundation", "curated", "indicator_roles", "single", "pair", "higher", "stack_settings", "settings")
+LANES = ("foundation", "curated", "indicator_roles", "protective", "single", "pair", "higher", "stack_settings", "settings")
 MIN_BARS = 120
 POLICY = {**foundry.POLICY, "version": VERSION,
           "role_semantics": "directional_trend_trigger_confirmation_persistent_exit_v1",
@@ -75,6 +75,31 @@ ROLE_PRIORITY=(("bank:supertrend","bank:wavetrend"),("bank:ichimoku","bank:rsi")
 ROLE_PAIRS=ROLE_PRIORITY+tuple((a,b) for a,b in itertools.product(ROLE_TRENDS,ROLE_TRIGGERS)
                               if a!=b and (a,b) not in ROLE_PRIORITY)
 ROLE_EXIT=("trend_break","opposite_trend","trigger_reverse")
+# Test risk as a separate economic mechanism early, not after millions of
+# indicator ranks. These controls are registered before observing any result.
+PROTECTIVE_BASES=(("foundation",0),("foundation",3),("foundation",15),("foundation",5),
+                  ("foundation",9),("curated",0),("indicator_roles",0),("foundation",4),
+                  ("foundation",17),("foundation",12),("curated",4),("indicator_roles",1)) + tuple(
+                  (lane,i) for lane,n in (("foundation",27),("curated",6),("indicator_roles",6))
+                  for i in range(n) if (lane,i) not in (("foundation",0),("foundation",3),("foundation",15),
+                  ("foundation",5),("foundation",9),("curated",0),("indicator_roles",0),("foundation",4),
+                  ("foundation",17),("foundation",12),("curated",4),("indicator_roles",1)))
+# stop, take-profit, trailing, max-hold, partial, staged, exposure, exit variant.
+PROTECTIVE_VARIANTS=(
+    (1.5,None,2.,None,False,False,1.,0),
+    (2.,3.,2.,20,False,False,1.,1),
+    (1.,2.,None,10,False,False,1.,1),
+    (2.5,5.,2.5,40,False,False,1.,0),
+    (3.,4.,2.,None,True,False,1.,2),
+    (None,None,1.5,20,False,False,1.,1),
+    (2.,None,2.,None,False,True,.5,0),
+    (1.5,3.,1.5,10,True,True,.5,1),
+    (None,3.,None,10,False,False,.5,2),
+    (3.,None,3.,40,False,False,.75,0),
+    (None,None,None,20,False,False,1.,1),
+    (None,None,None,None,False,False,.5,2),
+)
+
 
 
 
@@ -168,6 +193,7 @@ def total(lane):
     return {"foundation":len(foundation_grid()),"single":len(FAMILIES)*len(DIRECTIONS)*len(ENTRIES)*len(VOLUME)*3,
             "curated":len(CURATED)*len(DIRECTIONS)*len(CONFIRM)*len(ENTRIES)*len(VOLUME)*3,
             "indicator_roles":len(ROLE_PAIRS)*(len(FAMILIES)-1)*len(DIRECTIONS)*len(VOLUME)*3*len(ROLE_EXIT),
+            "protective":len(PROTECTIVE_BASES)*len(PROTECTIVE_VARIANTS),
             "pair":math.comb(len(FAMILIES),2)*variants,
             "higher":sum(higher_counts())*variants,"stack_settings":len(STACKS)*len(DIRECTIONS)*len(ENTRIES)*len(VOLUME),
             "settings":None}[lane]
@@ -175,6 +201,16 @@ def total(lane):
 
 def plan(asset,frame,lane,rank):
     if rank<0 or (total(lane) is not None and rank>=total(lane)): raise ValueError("confluence rank out of range")
+    if lane=="protective":
+        cycle,offset=divmod(rank,len(PROTECTIVE_BASES))
+        base_lane,base_rank=PROTECTIVE_BASES[offset]
+        spec=plan(asset,frame,base_lane,base_rank)
+        sl,tp,trail,hold,partial,staged,size,exit_mode=PROTECTIVE_VARIANTS[(cycle+offset)%len(PROTECTIVE_VARIANTS)]
+        spec["risk"]={**spec["risk"],"stop":sl,"tp":tp,"trail":trail,"max_hold":hold,
+                      "partial":partial,"staged":staged}
+        spec["size"]=size
+        if exit_mode: spec["exit"]=(ROLE_EXIT if spec.get("trend_rule") else EXITS)[exit_mode]
+        return spec
     rng=random.Random(research.digest([VERSION,asset,frame,lane,str(rank)]))
     periods=BASE_STACK;entry="alignment";exit_="stack_break";direction="long"
     volume=1.5;window=1;context="off";names=();logic="all";mode="state";risk=RISK.copy()
@@ -464,6 +500,7 @@ def run_asset(db,asset,market,bars,deadline=None):
             if lane=="foundation": budget=12 if frame=="1d" and pos==0 else 6 if frame=="1d" else 3
             elif lane=="curated": budget=len(CURATED) if frame=="1d" and pos==0 else 2
             elif lane=="indicator_roles": budget=len(ROLE_PRIORITY) if frame=="1d" and pos==0 else 2
+            elif lane=="protective": budget=8 if frame=="1d" else 2
             elif lane=="single": budget=len(bank.REQUESTED) if frame=="1d" and pos==0 else 2
             elif lane=="pair": budget=4 if frame=="1d" and pos==0 else 2
             else: budget=1
