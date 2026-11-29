@@ -37,12 +37,12 @@ def measure(returns, dates, start):
             "current_underwater_days":int(ages[-1]) if not at_peak[-1] else 0,
             "recovery_limit_days":MAX_RECOVERY_DAYS}
 
-def reason(metrics):
+def reason(metrics, limit_days=MAX_RECOVERY_DAYS):
     if metrics.get("status") in ("ruin","ruin_stress") or metrics.get("ruin") is True or metrics.get("net",0)<=-1:
         return "capital_ruin"
     days=metrics.get("max_recovery_days")
     if metrics.get("ruin") is not False or not isinstance(days,int) or days<0:
         return "missing_recovery_evidence"
-    if days>MAX_RECOVERY_DAYS:
+    if days>limit_days:
         return "recovery_time_exceeded"
     return None
