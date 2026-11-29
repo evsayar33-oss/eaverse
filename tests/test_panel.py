@@ -32,6 +32,9 @@ class PanelTests(unittest.TestCase):
             with patch.dict("os.environ", {"EAVERSE_DASHBOARD_FILE": str(feed)}):
                 app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
             self.assertFalse(app.exception)
+            self.assertEqual(app.radio[0].value, "Özet")
+            app.radio[0].set_value("Ayrıntılı araştırma").run()
+            self.assertFalse(app.exception)
             self.assertEqual(app.metric[0].value, "3")
             self.assertIn("2 teknik", app.success[0].value)
 
@@ -75,6 +78,11 @@ class PanelTests(unittest.TestCase):
             feed.write_text(json.dumps(snapshot))
             with patch.dict("os.environ", {"EAVERSE_DASHBOARD_FILE": str(feed)}):
                 app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py")).run()
+            self.assertFalse(app.exception)
+            self.assertEqual(app.radio[0].value, "Özet")
+            self.assertEqual(app.metric[0].label, "Aktif PAPER")
+            self.assertEqual(app.metric[0].value, "1")
+            app.radio[0].set_value("Ayrıntılı araştırma").run()
             self.assertFalse(app.exception)
             self.assertEqual([tab.label for tab in app.tabs], ["Güncel PAPER", "İzleme öncesi backtest"])
             discovery = next(d.value for d in app.dataframe if "Keşif net" in d.value.columns)
