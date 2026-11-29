@@ -24,14 +24,15 @@ import numpy as np
 import pandas as pd
 
 from . import (combination_research as combo, coverage, data, events, evidence_policy, foundry,
-               indicator_bank, indicator_research as indicator, research, recovery_risk, surface, universe)
+               indicator_bank, indicator_research as indicator, confluence_research as roles, research, recovery_risk, surface, universe)
 
 VERSION = "conditional-native-paper-v2"
 LEGACY_ADAPTER_HASH = "bf71b0e182624cee748eba5fc73dbb76339be5d87c479ac24d382a22cfbad7fc"
 PRE_HANDOFF_ADAPTER_HASH = "2f5f66d41ccc3c0b7139815dfb8f07bb6d03ec4c98a44a0f51c1f5a1f94423f3"
-ENGINES = (coverage.VERSION, foundry.VERSION, combo.VERSION, indicator.VERSION)
+PRE_ROLE_ADAPTER_HASH = "f34abc42686c4ba9b465d1b4279df1e34eb0e77e17d10e82535edabde8ce320d"
+ENGINES = (coverage.VERSION, foundry.VERSION, combo.VERSION, indicator.VERSION, roles.VERSION)
 POLICIES = {coverage.VERSION:coverage.POLICY,foundry.VERSION:foundry.POLICY,
-            combo.VERSION:combo.POLICY,indicator.VERSION:indicator.POLICY}
+            combo.VERSION:combo.POLICY,indicator.VERSION:indicator.POLICY,roles.VERSION:roles.POLICY}
 FORWARD_BARS = 90
 MIN_ENTRIES = 6
 MIN_VALID_ENTRIES = 2
@@ -132,7 +133,7 @@ def verify_record(row):
     # Trading, risk, costs, clock and frame semantics must still match.
     execution_keys=("version","execution","cost_multiplier","short_borrow_apr_assumption",
         "borrow_apr_assumption","max_gross","intrabar_ambiguity","trailing","risk_atr","path",
-        "weekly","event_clock","event_cutoff","matched_unfiltered_control")
+        "weekly","event_clock","event_cutoff","matched_unfiltered_control","role_semantics","higher_timeframe")
     if any(original.get(k)!=expected[k] for k in execution_keys if k in expected):
         raise ValueError("native frozen execution policy mismatch")
     if spec.get("frame") not in ("1d","1w") or spec.get("direction") not in coverage.DIRECTIONS:
@@ -157,7 +158,7 @@ def check_path(path,metric):
 def harvest(db):
     """Decide pre-screen for every recorded dual-positive result, including compacted trials."""
     added=0
-    sql="""SELECT * FROM attempts a WHERE version IN (?,?,?,?)
+    sql="""SELECT * FROM attempts a WHERE version IN (?,?,?,?,?)
         AND COALESCE(json_extract(discovered,'$.metrics.net'),json_extract(discovered,'$.net'),
                      json_extract(discovered,'$.discovery_metrics.net'))>0
         AND COALESCE(json_extract(validated,'$.metrics.net'),json_extract(validated,'$.net'),
@@ -396,6 +397,9 @@ def prepare(version,spec,bars,market,dates,cutoffs):
         warm=foundry.warmup(spec)
         target=foundry.desired(current,spec)
         valid=pd.concat([foundry.signal(current,r)[1] for r in spec["rules"]],axis=1).all(axis=1)
+    elif version==roles.VERSION:
+        warm=roles.warmup(spec)
+        current,target,valid=roles.targets(bars,spec)
     elif version==indicator.VERSION:
         warm=indicator.warmup(spec)
         target,valid=indicator.targets(current,spec)
@@ -553,7 +557,7 @@ def evaluate(row,bars,market,dates,cutoffs):
 def adapter_hash():
     # A different signal/price/execution implementation cannot extend a frozen experiment.
     h=hashlib.sha256()
-    for module in (coverage,foundry,combo,indicator,indicator_bank,research,surface,data,events,recovery_risk):
+    for module in (coverage,foundry,combo,indicator,indicator_bank,research,surface,data,events,recovery_risk,roles):
         h.update(Path(module.__file__).read_bytes())
     for fn in (prepare,fold,coverage_reference,forward_window,complete_event_hash,advance):
         h.update(inspect.getsource(fn).encode())
@@ -603,7 +607,8 @@ def admit(db,row,bars,market,dates,cutoffs,now):
 def advance(db,row,bars,market,dates,cutoffs,now):
     state=json.loads(row["forward"]);original=json.loads(row["record"])
     spec=verify_record(original);version=row["version"]
-    if state["adapter_sha256"] not in (adapter_hash(),LEGACY_ADAPTER_HASH,PRE_HANDOFF_ADAPTER_HASH) or state["source"]!=market.source or state["cost_bps"]!=market.cost_bps:
+    allowed=(adapter_hash(),) if version==roles.VERSION else (adapter_hash(),LEGACY_ADAPTER_HASH,PRE_HANDOFF_ADAPTER_HASH,PRE_ROLE_ADAPTER_HASH)
+    if state["adapter_sha256"] not in allowed or state["source"]!=market.source or state["cost_bps"]!=market.cost_bps:
         raise ValueError("frozen native executor/source/cost changed")
     base=bars.loc[state["data_start"]:]
     previous=base.loc[:state["data_through"]]
@@ -778,7 +783,7 @@ def summary(db):
              "forward_drawdown":f.get("metrics",{}).get("drawdown"),"provisional":f.get("provisional"),
              "forward_entries":entries(f.get("metrics",{})),"required_entries":f.get("required_entries"),
              "evidence_grade":f.get("evidence_grade"),"recovery_limit_days":f.get("recovery_limit_days"),
-             "conditional_only":True})
+             "conditional_only":True,**({"strategy":spec} if r["version"]==roles.VERSION else {})})
     decisions=[]
     for r in db.execute("""SELECT version,asset,id,asof,status,reason,initial FROM native_paper_candidates
         ORDER BY CASE status WHEN 'conditional_active' THEN 0 WHEN 'qualified_waiting_capacity' THEN 1
