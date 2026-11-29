@@ -113,6 +113,25 @@ class RoleConfluenceTests(unittest.TestCase):
             original=dict(db.execute("SELECT * FROM attempts WHERE id=?",(ident,)).fetchone())
             self.assertEqual(conditional_paper.verify_record(original),spec)
 
+    def test_multi_frame_grid_includes_all_ordered_pairs_and_is_causal(self):
+        bars=random_bars(2600)
+        pairs=set()
+        for rank in range(len(c.FAMILIES)**2):
+            spec=c.plan("CRYPTO:TEST","1d","multi_frame",rank)
+            pairs.add((spec["higher_rule"]["family"],spec["rules"][0]["family"]))
+        self.assertEqual(len(pairs),len(c.FAMILIES)**2)
+        for frame_name in ("1d","1w"):
+            for rank in (0,len(c.FAMILIES)+1,2*len(c.FAMILIES)+5):
+                spec=c.plan("CRYPTO:TEST",frame_name,"multi_frame",rank)
+                self.assertIn(spec["higher_frame"],("1w","1mo"))
+                full,t,v=c.targets(bars,spec)
+                prefix,p,pv=c.targets(bars.iloc[:2421],spec)
+                pd.testing.assert_series_equal(t.loc[p.index],p)
+                pd.testing.assert_series_equal(v.loc[pv.index],pv)
+        # Distinct old plan is untouched; no new field or altered identity.
+        old=c.plan("CRYPTO:TEST","1d","foundation",0)
+        self.assertNotIn("higher_rule",old)
+
     def test_protective_control_lane_frozen_and_nonredundant(self):
         bars=random_bars(1000)
         keys=set()
