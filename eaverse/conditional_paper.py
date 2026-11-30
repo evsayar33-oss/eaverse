@@ -753,15 +753,12 @@ def run(db,aligned_panel,aligned_markets,dates,cutoffs,now,seconds=BACKLOG_SECON
             db.execute("ROLLBACK TO native_forward")
             reason=str(exc)[:220]
             state=json.loads(row["forward"] or "{}")
-            if (json.loads(row["qualification"] or "{}").get("admission_route")=="positive_prospective_evidence"
-                and "frozen native PAPER price prefix" in reason):
-                # A revision could invalidate the sealed independent proof; do
-                # not silently requalify or overwrite that evidence.
-                update(db,row,"conditional_paused",reason,now)
-                status="conditional_paused"
-            elif state.get("observed_bars",0)==0 and "frozen native PAPER price prefix" in reason:
-                # A zero-observation series can be restarted with fresh data, but
-                # its prior registration is retained and never backdated.
+            if "frozen native PAPER price prefix" in reason:
+                # Provider corrections must never extend the old forward path, but
+                # they also must not strand the strategy forever. Seal the entire
+                # previous epoch, independently requalify the exact frozen strategy
+                # on the corrected prefix and register a new prospective epoch from
+                # the current time. No revised bar is counted as forward evidence.
                 db.execute("INSERT OR IGNORE INTO native_paper_restarts VALUES (?,?,?,?,?,?)",
                     (row["version"],row["asset"],row["id"],now.isoformat(),canonical(dict(row)),reason))
                 try:
