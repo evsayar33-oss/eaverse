@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import indicator_scheduler, coverage_forward
+from . import indicator_scheduler, coverage_forward, paper_recovery
 from . import capacity_policy, cohort, combination_focus, combination_research, confluence_research, conditional_paper, coverage, cross_asset_research, lead_lag_research, data, events, foundry, history_sources, indicator_research, mechanism_research, short_history, positive_forward, model_research, paper_admission, paper_archive, qualification, reference, research, universe
 
 
@@ -512,6 +512,11 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
                 if symbol not in selected:
                     # At most one extra research asset, never displace existing PAPER.
                     selected.insert(0, symbol)
+            if market.name=="CRYPTO":
+                for pending in reversed(paper_recovery.pending_assets(db)[:4]):
+                    symbol=pending.split(":",1)[1]
+                    if symbol not in selected:
+                        selected.insert(0,symbol)
             catalogs[market.name] = symbols
             queues.append((market, selected))
             market_reports[market.name] = {**listing, "universe": len(symbols), "scheduled": len(selected),
@@ -595,6 +600,7 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
         for (market, symbol), (bars, failure) in zip(batch, prices):
             asset = f"{market.name}:{symbol}"
             tracked = db.execute("SELECT 1 FROM paper WHERE asset=? AND status='active'", (asset,)).fetchone()
+            recovery_pending = market.source=="coinbase" and paper_recovery.candidate(db,asset) is not None
             paper_remaining.discard(asset)
             if asset==focus_asset:
                 focus_data=(market,bars,failure)
@@ -634,12 +640,18 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
                         paper, paper_error = None, None
                         db.execute("SAVEPOINT paper_update")
                         try:
-                            recheck_pending(db, asset, market, bars, now)
-                            paper = advance_paper(db, asset, bars)
+                            recovery, paper_bars = paper_recovery.recover(db, asset, market, bars, now)
+                            if recovery is not None:
+                                print("PAPER revision recovery", asset, recovery["status"], recovery.get("reason",""),
+                                      "changed candles",recovery.get("changed_candles"),flush=True)
+                            if recovery and recovery["status"]=="waiting":
+                                raise ValueError("PAPER Coinbase revision recovery waiting: "+recovery["reason"])
+                            recheck_pending(db, asset, market, paper_bars, now)
+                            paper = advance_paper(db, asset, paper_bars)
                             extend_active_history(db, asset, bars, market)
                         except ValueError as exc:
                             db.execute("ROLLBACK TO paper_update")
-                            if not tracked:
+                            if not tracked and not recovery_pending:
                                 raise
                             paper_error = f"{type(exc).__name__}: {exc}"[:300]
                             print(f"PAPER integrity hold for {asset}: {paper_error}", flush=True)
@@ -739,7 +751,7 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
                              record["bars"],record["status"],result["snapshot_sha256"]))
                         report["assets"][asset] = {**result, "paper": paper}
                         universe.record(db, market.name, symbol, now, None)
-                        if tracked or symbol in market.symbols:
+                        if tracked or recovery_pending or symbol in market.symbols:
                             health(db, asset, paper_error)
                     market_reports[market.name]["screened"] += 1
                 except ValueError as exc:
