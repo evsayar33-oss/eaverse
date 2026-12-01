@@ -38,10 +38,12 @@ def read_url(url):
     if url==history_sources.LIST_ENDPOINTS["BINANCE_SPOT"]:
         url+="?"+urlencode({"permissions":"SPOT","showPermissionSets":"false","symbolStatus":"TRADING"})
     request = Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; Eaverse research)"})
-    with urlopen(request, timeout=12) as response:
-        raw=response.read(history_sources.MAX_RESPONSE+1)
-    if len(raw)>history_sources.MAX_RESPONSE:
-        raise ValueError("listing response exceeds size cap")
+    try:
+        raw=history_sources.read_public(request,opener=urlopen)
+    except ValueError as exc:
+        if str(exc)=="market response exceeds size cap":
+            raise ValueError("listing response exceeds size cap") from exc
+        raise
     return raw.decode("utf-8-sig")
 
 

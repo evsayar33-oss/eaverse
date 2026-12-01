@@ -10,9 +10,11 @@ Araştırma işi tanımlı kamuya açık depoların README sürümlerini kontrol
 |---|---|---|---:|
 | ABD | SEC borsa kotu listesi, Nasdaq Trader yedeği ve başlangıç ETF'leri | Yahoo | 40 |
 | BIST | KAP pay piyasası ve BYF pazarları, BIST BYF listesi | Yahoo | 32 |
-| Kripto | Coinbase Exchange aktif USD spot pariteleri | Coinbase Exchange | 24 |
+| Kripto / yerel spot token | Coinbase, Binance, Bybit, OKX, Bitget, Gate, Kraken | Her parite kendi borsasının tamamlanmış UTC günlük mumları | 24 (adaptif kapasite ile) |
 
 Saatte bir tur planlanır; aynı anda yalnızca bir kalıcı araştırma turu çalışır. Liste kaynakları günlük yenilenir. Canlı ABD listesi erişilemezse son başarılı liste veya tarihli SEC kopyası kullanılır. Rapor canlı liste, önbellek ve bu kopyayı ayırt eder. Kuyruk her turda aktif PAPER varlıklarına öncelik verir. Kalan kapasite yeni sembollere ve daha önce işlem verisi doğrulanan varlıklara ayrılır. Her aday en az 600 ardışık tamamlanmış günlük bar ister. Yeni kotlar ve fiyat verisi eksik semboller raporda ayrı görünür. Listenin tamamı birden çok turda taranır. Mevcut BIST ve ABD listeleri geçmiş endeks üyeliğini, delist verisini ve geçmişteki tüm şirketleri kapsamaz.
+
+Yeni Bitget, Gate ve Kraken listeleri ve OHLCV uçları ücretsiz, anahtarsız ve araştırma amaçlıdır. Borsa, parite ve kotasyon para birimi ayrı veri kimliğidir; Gate gibi sınıfı belirsiz spot tokenlardan dayanak varlık eşdeğerliği çıkarılmaz. Kraken OHLC ucu en fazla 720 tamamlanmış gün verir; daha eski günler varmış gibi gösterilmez. Eksik/bitmemiş mumlar, zaman dizisi boşlukları ve çelişkili OHLCV değerleri kabul edilmez. Geçici HTTP/bağlantı hatalarında aynı adres sınırlı tekrar denenir; farklı borsa veya sentetik veri ile doldurma yapılmaz. Yeni borsa kaynakları PAPER yetkisi almaz; mevcut dondurulmuş kaynaklar ve kanıtlar değişmez.
 
 ## Teknik deneyler
 

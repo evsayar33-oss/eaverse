@@ -11,6 +11,7 @@ import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -22,11 +23,18 @@ from . import data
 BINANCE = "https://data-api.binance.vision"
 BYBIT = "https://api.bybit.com"
 OKX = "https://www.okx.com"
-VENUES = {"BINANCE_SPOT":"binance_spot","BYBIT_SPOT":"bybit_spot","OKX_SPOT":"okx_spot"}
+BITGET = "https://api.bitget.com"
+GATE = "https://api.gateio.ws/api/v4"
+KRAKEN = "https://api.kraken.com/0/public"
+VENUES = {"BINANCE_SPOT":"binance_spot","BYBIT_SPOT":"bybit_spot","OKX_SPOT":"okx_spot",
+          "BITGET_SPOT":"bitget_spot","GATE_SPOT":"gate_spot","KRAKEN_SPOT":"kraken_spot"}
 LIST_ENDPOINTS = {
     "BINANCE_SPOT": BINANCE+"/api/v3/exchangeInfo",
     "BYBIT_SPOT": BYBIT+"/v5/market/instruments-info?category=spot",
     "OKX_SPOT": OKX+"/api/v5/public/instruments?instType=SPOT",
+    "BITGET_SPOT": BITGET+"/api/v3/market/instruments?category=SPOT",
+    "GATE_SPOT": GATE+"/spot/currency_pairs",
+    "KRAKEN_SPOT": KRAKEN+"/AssetPairs",
 }
 QUOTE = {"USD","USDT","USDC"}
 STABLE = {"USDC","USDT","DAI","PYUSD","EURC","GUSD","USD1","FDUSD","TUSD","USDP","USDE","USDS"}
@@ -40,20 +48,38 @@ HISTORY_SECONDS = 75
 def market_for_symbol(market, symbol):
     if market.name=="CRYPTO" and ":" in symbol:
         venue, pair=symbol.split(":",1)
-        if venue not in VENUES or not re.fullmatch(r"[A-Z0-9]+(?:-[A-Z0-9]+)?",pair):
+        if venue not in VENUES or not re.fullmatch(r"[A-Z0-9]+(?:[-_][A-Z0-9]+)?",pair):
             raise ValueError("unsupported venue-qualified symbol")
         return replace(market,source=VENUES[venue])
     return market
 
 
+def read_public(request, *, timeout=12, opener=None):
+    """Retry only transient transport failures; never switch identities."""
+    opener=opener or urlopen
+    for attempt in range(2):
+        try:
+            with opener(request,timeout=timeout) as response:
+                raw=response.read(MAX_RESPONSE+1)
+            if len(raw)>MAX_RESPONSE:
+                raise ValueError("market response exceeds size cap")
+            return raw
+        except HTTPError as exc:
+            if attempt or exc.code not in (408,429,500,502,503,504):
+                raise
+            delay=exc.headers.get("Retry-After","") if exc.headers else ""
+            # Do not retry early when the provider requires a longer delay.
+            if delay and (not delay.isdigit() or int(delay)>3):raise
+            time.sleep(max(1,int(delay or 0)))
+        except (URLError,TimeoutError,ConnectionError):
+            if attempt:raise
+            time.sleep(1)
+
+
 def get_json(url, params=None):
     request=Request(url+("?" + urlencode(params) if params else ""),
                     headers={"User-Agent":"eaverse-public-research/1.0"})
-    with urlopen(request,timeout=12) as response:
-        raw=response.read(MAX_RESPONSE+1)
-    if len(raw)>MAX_RESPONSE:
-        raise ValueError("market response exceeds size cap")
-    return json.loads(raw)
+    return json.loads(read_public(request))
 
 
 def venue_symbols(venue, obj):
@@ -74,6 +100,24 @@ def venue_symbols(venue, obj):
         rows=obj["data"]
         fields=("instId","baseCcy","quoteCcy")
         permitted=lambda r:r.get("state")=="live" and r.get("instType")=="SPOT"
+    elif venue=="BITGET_SPOT":
+        if obj.get("code")!="00000":raise ValueError("Bitget listing error")
+        rows=obj["data"]
+        fields=("symbol","baseCoin","quoteCoin")
+        permitted=lambda r:r.get("category")=="SPOT" and r.get("status")=="online" and r.get("symbolType")=="crypto" and r.get("instrumentType","crypto")=="crypto"
+    elif venue=="GATE_SPOT":
+        rows=obj
+        fields=("id","base","quote")
+        permitted=lambda r:r.get("trade_status")=="tradable" and r.get("type")=="normal" and not r.get("st_tag")
+    elif venue=="KRAKEN_SPOT":
+        if obj.get("error")!=[]:raise ValueError("Kraken listing error")
+        # Use the exact native result key, not a guessed BTC or USD alias.
+        return {venue+":"+k for k,r in obj["result"].items()
+                if re.fullmatch(r"[A-Z0-9]+",k) and r.get("status")=="online"
+                and r.get("aclass_base")=="currency" and r.get("aclass_quote")=="currency"
+                and r.get("execution_venue")=="international"
+                and len(r.get("wsname","").split("/"))==2
+                and r["wsname"].split("/")[1] in QUOTE and r["wsname"].split("/")[0] not in STABLE}
     else:
         raise ValueError("unsupported listing venue")
     output=set()
@@ -82,7 +126,7 @@ def venue_symbols(venue, obj):
         if not permitted(row) or quote not in QUOTE or base in STABLE:
             continue
         # Reject derivatives and mismatched pair/base/quote metadata.
-        if not re.fullmatch(r"[A-Z0-9]+",base) or pair!=(base+"-"+quote if venue=="OKX_SPOT" else base+quote):
+        if not re.fullmatch(r"[A-Z0-9]+",base) or pair!=base+{"OKX_SPOT":"-","GATE_SPOT":"_"}.get(venue,"")+quote:
             continue
         output.add(venue+":"+pair)
     return output
@@ -161,6 +205,26 @@ def venue_page(venue,pair,before):
         if obj.get("retCode")!=0 or obj["result"].get("category")!="spot" or obj["result"].get("symbol")!=pair:
             raise ValueError("Bybit wrong instrument response")
         return obj["result"]["list"]
+    if venue=="BITGET_SPOT":
+        obj=get_json(BITGET+"/api/v2/spot/market/history-candles",{"symbol":pair,"granularity":"1Dutc","limit":200,"endTime":before})
+        if obj.get("code")!="00000":raise ValueError("Bitget history error")
+        return [r for r in obj["data"] if int(r[0])<before]
+    if venue=="GATE_SPOT":
+        rows=get_json(GATE+"/spot/candlesticks",{"currency_pair":pair,"interval":"1d",
+                       "from":max(int(CRYPTO_START.timestamp()),before//1000-500*86400),"to":before//1000-1})
+        result=[]
+        for r in rows:
+            if len(r)!=8 or r[7]!="true":raise ValueError("unconfirmed Gate daily candle")
+            result.append([int(r[0])*1000,r[5],r[3],r[4],r[2],r[6]])
+        return result
+    if venue=="KRAKEN_SPOT":
+        obj=get_json(KRAKEN+"/OHLC",{"pair":pair,"interval":1440})
+        if obj.get("error")!=[] or set(obj.get("result",{}))!={pair,"last"}:
+            raise ValueError("Kraken wrong instrument response")
+        # Kraken returns a non-final last bar, and at most 720 closed bars.
+        return [[int(r[0])*1000,r[1],r[2],r[3],r[4],r[6]]
+                for r in obj["result"][pair][:-1] if int(r[0])*1000<before]
+    if venue!="OKX_SPOT":raise ValueError("unsupported history venue")
     obj=get_json(OKX+"/api/v5/market/history-candles",{"instId":pair,"bar":"1Dutc","limit":100,"after":before})
     if obj.get("code")!="0":
         raise ValueError("OKX history response")
@@ -175,7 +239,7 @@ def venue_history(venue,pair,now,*,minimum=600):
     status="provider_history_boundary"
     # OKX lower page size is bounded, even if provider repeats pages.
     deadline=time.monotonic()+HISTORY_SECONDS
-    for _ in range(60 if venue=="OKX_SPOT" else 12):
+    for _ in range({"OKX_SPOT":60,"BITGET_SPOT":30,"KRAKEN_SPOT":1}.get(venue,12)):
         if time.monotonic()>deadline:
             status="older_history_runtime_cap";break
         if before<=floor:
@@ -211,6 +275,8 @@ def venue_history(venue,pair,now,*,minimum=600):
         if previous>=before:
             raise ValueError("venue history did not progress")
         before=previous
+        if venue=="KRAKEN_SPOT":
+            status="provider_720_completed_bar_limit";break
     else:
         status="bounded_page_limit"
     return contiguous_crypto(records,end,status,CRYPTO_START,minimum=minimum)
