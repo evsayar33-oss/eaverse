@@ -730,7 +730,9 @@ def run(db,aligned_panel,aligned_markets,dates,cutoffs,now,seconds=BACKLOG_SECON
     """Unlimited admissions, bounded wall-clock work with durable fair continuation."""
     deadline=time.monotonic()+seconds
     counts={};checked=0
-    active=list(db.execute("SELECT * FROM native_paper_candidates WHERE status=? ORDER BY checked,asset,id",(ACTIVE,)))
+    active=list(db.execute("""SELECT * FROM native_paper_candidates
+        WHERE status=? OR (status='conditional_paused' AND reason LIKE '%frozen native PAPER price prefix%')
+        ORDER BY checked,asset,id""",(ACTIVE,)))
     # Reserve half the lane for unscreened work so a large observation registry
     # cannot prevent additional admissions. Remaining time is shared below.
     active_deadline=time.monotonic()+seconds/2
