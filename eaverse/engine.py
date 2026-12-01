@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from . import indicator_scheduler
 from . import capacity_policy, cohort, combination_focus, combination_research, confluence_research, conditional_paper, coverage, cross_asset_research, lead_lag_research, data, events, foundry, history_sources, indicator_research, mechanism_research, short_history, positive_forward, model_research, paper_admission, paper_archive, qualification, reference, research, universe
 
 
@@ -598,7 +599,18 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
                     if tracked:
                         db.execute("INSERT OR REPLACE INTO paper_data_issues VALUES (?,?)",(asset,reason))
                     if tracked or symbol in market.symbols:health(db,asset,reason if tracked else None)
-                report["assets"][asset]={"coverage":"short_history","prospective":observation}
+                # Even a short history must advance/record indicator ranks.
+                # This lane never modifies the PAPER or historical admission gate.
+                with db:
+                    db.execute("SAVEPOINT short_indicator_research")
+                    try:
+                        indicators=indicator_scheduler.run_asset(db,asset,market,bars,general_deadline)
+                    except Exception as exc:
+                        db.execute("ROLLBACK TO short_indicator_research")
+                        indicators={"status":"error","error":f"{type(exc).__name__}: {exc}"[:300]}
+                    finally:
+                        db.execute("RELEASE short_indicator_research")
+                report["assets"][asset]={"coverage":"short_history","prospective":observation,"indicators":indicators}
                 market_reports[market.name]["short_history"]+=1
                 if asset==focus_asset:focus_data=(market,None,reason)
                 print(asset,"valid short history:",len(bars),flush=True)
@@ -685,7 +697,7 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
                         # Keep new indicators separate from legacy PAPER and cohort identities.
                         db.execute("SAVEPOINT indicator_research")
                         try:
-                            result["indicators"] = indicator_research.run_asset(db, asset, market, bars, general_deadline)
+                            result["indicators"] = indicator_scheduler.run_asset(db, asset, market, bars, general_deadline)
                         except Exception as exc:
                             db.execute("ROLLBACK TO indicator_research")
                             result["indicators"] = {"status":"error","error":f"{type(exc).__name__}: {exc}"[:300]}
