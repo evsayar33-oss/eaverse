@@ -314,7 +314,7 @@ def promote(db,row,bars,market,dates,cutoffs,now):
 
 
 def priority_assets(db,market,today):
-    statuses=(ACTIVE,HOLD,POSITIVE,*WAITING)
+    statuses=(ACTIVE,HOLD,POSITIVE,INSUFFICIENT,*WAITING)
     slots=",".join("?" for _ in statuses)
     return [r[0].split(":",1)[1] for r in db.execute(f"""SELECT asset FROM native_paper_candidates
       WHERE status IN ({slots}) AND asset LIKE ? AND (checked IS NULL OR substr(checked,1,10)<?)
@@ -322,16 +322,16 @@ def priority_assets(db,market,today):
 
 
 def note_unavailable(db,asset,error,now):
-    slots=",".join("?" for _ in (ACTIVE,HOLD,POSITIVE,*WAITING))
+    slots=",".join("?" for _ in (ACTIVE,HOLD,POSITIVE,INSUFFICIENT,*WAITING))
     db.execute(f"UPDATE native_paper_candidates SET checked=?,reason=? WHERE asset=? AND status IN ({slots})",
-               (now.isoformat(),error[:220],asset,ACTIVE,HOLD,POSITIVE,*WAITING))
+               (now.isoformat(),error[:220],asset,ACTIVE,HOLD,POSITIVE,INSUFFICIENT,*WAITING))
     db.execute("UPDATE native_paper_candidates SET status=? WHERE asset=? AND status IN ("+
                ",".join("?" for _ in WAITING)+")",(PREFIX+"waiting_source",asset,*WAITING))
 
 
 def run(db,panel,markets,dates,cutoffs,now,seconds):
     deadline=time.monotonic()+seconds;counts=defaultdict(int)
-    groups=((ACTIVE,HOLD),(POSITIVE,*WAITING))
+    groups=((ACTIVE,HOLD),(POSITIVE,INSUFFICIENT,*WAITING))
     for i,group in enumerate(groups):
         limit=min(deadline,time.monotonic()+seconds/2) if i==0 else deadline
         qs=defaultdict(deque)
@@ -350,6 +350,18 @@ def run(db,panel,markets,dates,cutoffs,now,seconds):
                         status=advance(db,row,panel[asset],markets[asset],dates,cutoffs,now)
                     elif row["status"]==POSITIVE:
                         status=promote(db,row,panel[asset],markets[asset],dates,cutoffs,now)
+                    elif row["status"]==INSUFFICIENT:
+                        # Keep immutable old epoch sealed in the restart archive;
+                        # register a new epoch on a later date, never reuse its bars.
+                        origin=db.execute("SELECT completed,result FROM positive_forward_origin WHERE version=? AND asset=? AND id=?",key(row)).fetchone()
+                        if not origin or not origin[1]:
+                            raise ValueError("insufficient epoch has no sealed receipt")
+                        db.execute("INSERT OR IGNORE INTO positive_forward_restarts VALUES (?,?,?,?,?,?)",
+                                   (*key(row),now.isoformat(),native.canonical({"forward":json.loads(row["forward"]),"completed":origin[0],"result":json.loads(origin[1])}),"new independent epoch after insufficient entries"))
+                        db.execute("UPDATE positive_forward_origin SET completed=NULL,result=NULL WHERE version=? AND asset=? AND id=?",key(row))
+                        db.execute("UPDATE native_paper_candidates SET status=?,forward=NULL,checked=NULL,reason=? WHERE version=? AND asset=? AND id=?",
+                                   (QUEUED,"new independent epoch after insufficient entries",*key(row)))
+                        status=QUEUED
                     else:
                         status=register(db,row,panel[asset],markets[asset],dates,cutoffs,now)
                 except native.Waiting as exc:

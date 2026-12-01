@@ -86,3 +86,10 @@ Young listings (including genuinely short histories after a provider integrity b
 Keşif ve tarihsel doğrulama net getirileri ayrı ayrı pozitif olduğu halde işlem sayısı veya geçerli geçmiş/olay örneklemi yetersiz kalan yerel motor stratejileri ayrı ileri araştırma kuyruğuna aktarılır. Eski kayıtların tam özgün kanıtı gerekli olduğunda doğrulanmış arşivden alınır. Gerçek tarihsel kayıp, sermaye sıfırlanması, toparlanma süresi ihlali ve geçersiz kanıt bu yolu kullanamaz. Kayıt tarihinden sonraki 90 strateji barı ölçülür (haftalık stratejide tamamlanmış haftalar); az işlemde önceden belirlenmiş 180 ve 270 bar sınırlarına uzatılır. Olumlu ve yeterli ileri kanıt, güncel tarihsel risk kontrolü ve değişmemiş veri/olay kaynağı ile yeni, koşullu PAPER kaydı oluşturabilir. İlk ileri testin sonucu mühürlenir ve ayrı görünür. Normal PAPER veya LIVE onayı değildir. Mevcut koşullu adaylar ve gözlem başlangıçları korunur.
 
 Streamlit'in üst menüsünde **Koşullu PAPER** tüm yayımlanmış aktif koşullu kayıtları (varlık, kimlik, model, periyot, yön, geçmiş ve ileri getiri, ilerleme, işlem sayısı, kaynak ve sabit kurallar) filtrelenebilir şekilde gösterir. **İleri testler** görünümü pozitif ancak kanıtı yetersiz stratejiler ile kısa geçmiş gözlemlerini birbirinden ayırır. Henüz kayıt yapılmamış adayları gözlem başlamış gibi saymaz. Aktif listelere 50 satır sınırı uygulanmaz.
+
+## Araştırma Kapsamı ve Kontrol Alanı
+
+- Günlük/haftalık indicator sırası ve veri borcu: `indicator_pending`, `coverage_cursor`; raporda `indicators.*.pending_count`, `available_bars`, `required_bars`. Yeni sıralar ile bekleyenler dönüşümlü işlenir; tanımsız değer ve kısa tarih silinmez.
+- `positive_forward_restarts`: 270 bar sonunda işlem kanıtı yetersiz geçen pozitif adayların eski mühürlü sonucu korunur ve yeni bağımsız dönem kuyruğa alınır.
+- `short_history`, `combination_coverage`, `combination_external_sources` alanları ayrı kapsamı gösterir; tanımlı kataloğun tamamı ölçüldü denmez. Diğer zaman dilimleri ve kaynağı olmayan kombinasyonlar için ayrı modüllerin durumunu kontrol et.
+- Kaynak, tarih, maliyet, PAPER/LIVE ve sermaye güvenliği kapıları değişmez.
