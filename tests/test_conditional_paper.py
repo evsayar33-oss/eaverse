@@ -186,6 +186,22 @@ class NativePaperTests(unittest.TestCase):
             self.assertEqual(json.loads(archived["previous"])["forward"],old)
             self.assertIn("price prefix",archived["reason"])
 
+    def test_existing_provider_revision_pause_is_requeued(self):
+        b=frame();now=now_for(b);a="CRYPTO:BTC-USD"
+        with engine.connect(":memory:") as db,patch.dict(os.environ,{"GITHUB_ACTIONS":"false"}):
+            seed(db,coverage.VERSION,COVERAGE);native.harvest(db)
+            native.run(db,{a:b},{a:M},{},{},now)
+            changed=frame(1601);changed.loc[changed.index[50],"close"]*=1.001
+            db.execute("UPDATE native_paper_candidates SET status='conditional_paused',reason=?",
+                       ("frozen native PAPER price prefix revised or absent",))
+            restarted=now_for(changed)
+            r=native.run(db,{a:changed},{a:M},{},{},restarted)
+            self.assertEqual(r["outcomes"],{"conditional_active":1},r)
+            row=db.execute("SELECT status,forward FROM native_paper_candidates").fetchone()
+            self.assertEqual(row["status"],"conditional_active")
+            self.assertEqual(json.loads(row["forward"])["observed_bars"],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM native_paper_restarts").fetchone()[0],1)
+
     def test_weekly_forward_never_counts_registration_week(self):
         b=frame(3000)
         weekly=coverage.weekly(b)
