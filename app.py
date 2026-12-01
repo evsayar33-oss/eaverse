@@ -32,6 +32,11 @@ def number(value):
 
 def status(item):
     if item["status"]=="paused_integrity":
+        recovery=(item.get("result") or {}).get("revision_recovery",{})
+        if recovery.get("status")=="restarted":
+            return "Eski PAPER mühürlendi; yeni dönem açıldı"
+        if recovery.get("status")=="recheck_rejected":
+            return "Veri revizyonu; yeniden doğrulama geçilemedi"
         return "Veri bütünlüğü nedeniyle durduruldu"
     if item["data_paused"]:
         return "Veri kontrolü bekliyor"

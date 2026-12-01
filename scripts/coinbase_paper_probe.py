@@ -53,3 +53,28 @@ with sqlite3.connect(Path("runtime/research.sqlite").resolve().as_uri()+"?mode=r
         for window in (280,90):
             try:compare(str(window),fetch_exact(symbol,start,end,window),row,archived)
             except Exception as exc:print("EXACT_ERROR",window,repr(exc),flush=True)
+
+# Simulate the recovery transaction against the locally restored checkpoint.
+# Nothing is published or saved. The transaction is rolled back on completion.
+from eaverse import engine, paper_recovery
+db=engine.connect("runtime/research.sqlite")
+try:
+    db.execute("BEGIN")
+    for row in db.execute("SELECT asset FROM paper WHERE status='active' AND asset LIKE 'CRYPTO:%'").fetchall():
+        asset=row["asset"]
+        if not db.execute("SELECT 1 FROM paper_data_issues WHERE asset=?",(asset,)).fetchone():continue
+        old=db.execute("SELECT * FROM paper WHERE asset=? AND status='active'",(asset,)).fetchone()
+        bars=history_sources.load(data.MARKETS[0],asset.split(":",1)[1],datetime.now(UTC),minimum=1)
+        outcome,_=paper_recovery.recover(db,asset,data.MARKETS[0],bars,datetime.now(UTC))
+        if outcome:
+            print("DRY_RUN",json.dumps({k:outcome.get(k) for k in ("status","sequence","reason","changed_candles","new_start","replacement_sequence")}|{"discovery_pass":outcome.get("discovery",{}).get("pass"),"validation_pass":outcome.get("validation",{}).get("pass"),"execution_audit":outcome.get("validation",{}).get("execution_audit")}),flush=True)
+            after=db.execute("SELECT * FROM paper WHERE sequence=?",(old["sequence"],)).fetchone()
+            for field in ("digest","history_digest","cursor","origin","spec","start"):
+                assert after[field]==old[field],field
+            if outcome["status"]=="restarted":
+                new=db.execute("SELECT * FROM paper WHERE sequence=?",(outcome["replacement_sequence"],)).fetchone()
+                assert new["cursor"] is None
+            if outcome["status"]=="waiting":raise ValueError("Recovery could not be decided: "+outcome["reason"])
+finally:
+    db.rollback()
+    db.close()

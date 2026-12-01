@@ -296,6 +296,7 @@ def pause_integrity(db, asset, error, now):
 
 
 def summary(db):
+    from . import paper_recovery
     counts={r[0]:r[1] for r in db.execute("SELECT status,count(*) FROM paper_candidates GROUP BY status")}
     active={r[0]:r[1] for r in db.execute("SELECT substr(asset,1,instr(asset,':')-1),count(*) FROM paper WHERE status='active' GROUP BY 1")}
     rows=[]
@@ -318,4 +319,5 @@ def summary(db):
         """, (research.VERSION,))]
     return {"historical_positive_by_engine":positives,"candidate_counts":counts,"active_by_market":active,"capacity_by_market":CAPACITY,
             "paused_integrity":db.execute("SELECT count(*) FROM paper WHERE status='paused_integrity'").fetchone()[0],
+            "coinbase_recovery_pending":len(paper_recovery.pending_assets(db)),
             "candidates":rows,"total_candidates":sum(counts.values()),"live_allowed":False}
