@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import indicator_scheduler
+from . import indicator_scheduler, coverage_forward
 from . import capacity_policy, cohort, combination_focus, combination_research, confluence_research, conditional_paper, coverage, cross_asset_research, lead_lag_research, data, events, foundry, history_sources, indicator_research, mechanism_research, short_history, positive_forward, model_research, paper_admission, paper_archive, qualification, reference, research, universe
 
 
@@ -97,6 +97,7 @@ def connect(path):
     db.executescript(mechanism_research.SCHEMA)
     db.executescript(short_history.SCHEMA)
     db.executescript(positive_forward.SCHEMA)
+    db.executescript(coverage_forward.SCHEMA)
     return db
 
 
@@ -387,8 +388,8 @@ def process_native_backlog(db,market_names,aligned_panel,aligned_markets,dates,c
         # Interleave active observations and new work; neither can monopolize data.
         ordered=[]
         from itertools import zip_longest
-        for a,b,c,d in zip_longest(active,pending,short_history.priority_assets(db,name,now.date()),positive_forward.priority_assets(db,name,now.date())):
-            for symbol in (a,b,c,d):
+        for a,b,c,d,e in zip_longest(active,pending,short_history.priority_assets(db,name,now.date()),positive_forward.priority_assets(db,name,now.date()),coverage_forward.priority_assets(db,name,now.date())):
+            for symbol in (a,b,c,d,e):
                 if symbol and symbol not in ordered:
                     ordered.append(symbol)
         # Materialize while this market/name is bound. A deferred generator
@@ -435,7 +436,16 @@ def process_native_backlog(db,market_names,aligned_panel,aligned_markets,dates,c
     # permanent candidate quota. The same source fetch feeds all strategies.
     forward_result=positive_forward.run(db,{**aligned_panel,**short_panel},{**aligned_markets,**short_markets},
                   dates,cutoffs,now,seconds=max(1,seconds-(time.monotonic()-started)))
-    return {**result,"forward_research_handoffs":new_handoffs,"forward_research_outcomes":forward_result,"data_only_fetched":fetched,"data_only_unavailable":failed,
+    db.execute("SAVEPOINT independent_catalog_cycle")
+    try:
+        coverage_result=coverage_forward.run(db,{**aligned_panel,**short_panel},{**aligned_markets,**short_markets},
+                       dates,cutoffs,now,seconds=25)
+    except Exception as exc:
+        db.execute("ROLLBACK TO independent_catalog_cycle")
+        coverage_result={"status":"error","error":f"{type(exc).__name__}: {exc}"[:220]}
+    finally:
+        db.execute("RELEASE independent_catalog_cycle")
+    return {**result,"independent_catalog_forward":coverage_result,"forward_research_handoffs":new_handoffs,"forward_research_outcomes":forward_result,"data_only_fetched":fetched,"data_only_unavailable":failed,
             "data_only_remaining":max(0,len(scheduled)-fetched-failed)}
  
  
@@ -871,6 +881,8 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
     report["combination_trials"] = db.execute("SELECT COUNT(*) FROM attempts WHERE version=?", (combination_research.VERSION,)).fetchone()[0]
     report["combination_coverage"] = combination_research.summary(db)
     report["combination_external_sources"] = combination_research.external_scope()
+    report["independent_catalog_forward"] = coverage_forward.summary(db)
+    report["independent_catalog_forward"]["this_run"] = native_result.get("independent_catalog_forward",{})
     report["new_indicator_trials"] = db.execute("SELECT COUNT(*) FROM attempts WHERE version=? AND rowid>?", (indicator_research.VERSION, first_technical)).fetchone()[0]
     report["indicator_trials"] = db.execute("SELECT COUNT(*) FROM attempts WHERE version=?", (indicator_research.VERSION,)).fetchone()[0]
     report["indicator_counts"] = indicator_research.counts(db)
