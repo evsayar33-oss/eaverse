@@ -93,3 +93,9 @@ Streamlit'in üst menüsünde **Koşullu PAPER** tüm yayımlanmış aktif koşu
 - `positive_forward_restarts`: 270 bar sonunda işlem kanıtı yetersiz geçen pozitif adayların eski mühürlü sonucu korunur ve yeni bağımsız dönem kuyruğa alınır.
 - `short_history`, `combination_coverage`, `combination_external_sources` alanları ayrı kapsamı gösterir; tanımlı kataloğun tamamı ölçüldü denmez. Diğer zaman dilimleri ve kaynağı olmayan kombinasyonlar için ayrı modüllerin durumunu kontrol et.
 - Kaynak, tarih, maliyet, PAPER/LIVE ve sermaye güvenliği kapıları değişmez.
+
+### Bağımsız bütün katalog ileri gözlemi
+
+- `independent_catalog_forward`: günlük ve haftalık indicator ve kombinasyon kataloglarının bağımsız, kalıcı rank sırası. Tarihsel getiri, işlem sayısı veya kazanan olma koşulu yoktur. Her kayıt yalnızca gerçek warmup ve veri hazırsa ileri gözleme başlar; bekleyenler ve yeni ranklar ayrı sırada işlenir.
+- `independent_forward_trials` aktif/bekleyen/sonuç durumlarını, `independent_forward_epochs` tamamlanan dönemleri saklar. Kayıt gününden sonraki tamamlanmış barlar sayılır. 90 bar, düşük işlem kanıtında 180/270 bar; yetersiz dönem mühürlenir ve yeni dönem kuyruğa alınır. Kaynak, maliyet, veri öneki, yayın takvimi ve motor doğrulanır. Veri yokluğu kazanç/zarar sayılmaz.
+- `finite_catalog_per_asset`, `catalog_slots_visited`, `open_ended_lanes`, `sealed_epochs` alanlarını ayrı oku. Katalogların büyüklüğü tamamlanmış test sayısı değildir. Bu hat yalnızca araştırmadır; koşullu PAPER ve LIVE kararı vermez.
