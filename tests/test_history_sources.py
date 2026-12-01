@@ -123,11 +123,32 @@ class HistorySourcesTests(unittest.TestCase):
         conflict.iloc[0,4]=101
         for replacement in (conflict,valid.iloc[[-2]],valid.iloc[0:0],damaged.iloc[[-1]]):
             with self.subTest(replacement=replacement),patch("yfinance.Ticker") as ticker,patch.object(data,"load") as legacy:
-                ticker.return_value.history.side_effect=[damaged,replacement]
+                ticker.return_value.history.side_effect=[damaged,replacement,replacement,replacement]
                 with self.assertRaisesRegex(hs.BistHistoryError,"latest completed session"):
                     hs.load(market,"THYAO.IS",NOW)
                 legacy.assert_not_called()
-                self.assertEqual(ticker.return_value.history.call_count,2)
+                self.assertEqual(ticker.return_value.history.call_count,2 if replacement is conflict else 4)
+
+    def test_bist_empty_daily_index_recovers_from_verified_overlap(self):
+        market,valid=self.bist_fixture()
+        damaged=valid.copy();damaged.iloc[-1,3]=float("nan")
+        empty=pd.DataFrame(columns=data.COLUMNS)  # real Yahoo failure shape, RangeIndex
+        with patch("yfinance.Ticker") as ticker:
+            ticker.return_value.history.side_effect=[damaged,empty,valid.iloc[-6:]]
+            result=hs.load(market,"THYAO.IS",NOW)
+        pd.testing.assert_frame_equal(result,valid,check_freq=False)
+        self.assertIn("overlap_daily_refetch",result.attrs["history_status"])
+        self.assertEqual(ticker.return_value.history.call_count,3)
+
+    def test_bist_rolling_retry_rejects_mismatching_overlap(self):
+        market,valid=self.bist_fixture()
+        damaged=valid.copy();damaged.iloc[-1,3]=float("nan")
+        empty=pd.DataFrame(columns=data.COLUMNS)
+        conflict=valid.iloc[-6:].copy();conflict.iloc[0,4]+=1
+        with patch("yfinance.Ticker") as ticker:
+            ticker.return_value.history.side_effect=[damaged,empty,empty,conflict]
+            with self.assertRaisesRegex(hs.BistHistoryError,"preceding OHLCV"):
+                hs.load(market,"THYAO.IS",NOW)
 
     def test_bist_missing_or_unfinished_days_are_not_filled(self):
         market,valid=self.bist_fixture()

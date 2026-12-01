@@ -257,6 +257,63 @@ class NativePaperTests(unittest.TestCase):
             self.assertEqual(f["observed_bars"],0)
             self.assertEqual(db.execute("SELECT count(*) FROM native_paper_restarts").fetchone()[0],1)
 
+    def test_zero_bar_unknown_adapter_pause_is_requalified_and_archived(self):
+        b=frame();now=now_for(b);a="CRYPTO:BTC-USD"
+        with engine.connect(":memory:") as db,patch.dict(os.environ,{"GITHUB_ACTIONS":"false"}):
+            seed(db,coverage.VERSION,COVERAGE);native.harvest(db)
+            native.run(db,{a:b},{a:M},{},{},now)
+            row=db.execute("SELECT * FROM native_paper_candidates").fetchone()
+            old=json.loads(row["forward"]);old["adapter_sha256"]="obsolete-executor"
+            db.execute("UPDATE native_paper_candidates SET status='conditional_paused',reason=?,forward=?",
+                       (native.FROZEN_CHANGE,native.canonical(old)))
+            self.assertIn("BTC-USD",native.priority_assets(db,"CRYPTO",now.date())[0])
+            later=frame(1610);newer=now_for(later)
+            with patch.object(engine,"fetch_bars",return_value=(later,None)) as fetch:
+                result=engine.process_native_backlog(db,["CRYPTO"],{}, {},{}, {},newer,seconds=30)
+            self.assertEqual(fetch.call_count,1)
+            self.assertEqual(result["outcomes"],{native.ACTIVE:1},result)
+            fresh=json.loads(db.execute("SELECT forward FROM native_paper_candidates").fetchone()[0])
+            self.assertEqual(fresh["observed_bars"],0)
+            self.assertEqual(fresh["registered_date"],newer.date().isoformat())
+            self.assertEqual(fresh["adapter_sha256"],native.adapter_hash())
+            previous=json.loads(db.execute("SELECT previous FROM native_paper_restarts").fetchone()[0])
+            self.assertEqual(json.loads(previous["forward"]),old)
+            self.assertEqual(native.summary(db)["recovery_status_counts"],{native.ACTIVE:1})
+
+    def test_source_unavailable_is_visible_and_retries_same_sealed_epoch(self):
+        b=frame();now=now_for(b);a="CRYPTO:BTC-USD"
+        with engine.connect(":memory:") as db,patch.dict(os.environ,{"GITHUB_ACTIONS":"false"}):
+            seed(db,coverage.VERSION,COVERAGE);native.harvest(db)
+            native.run(db,{a:b},{a:M},{},{},now)
+            old=db.execute("SELECT forward FROM native_paper_candidates").fetchone()[0]
+            db.execute("UPDATE native_paper_candidates SET status='conditional_paused',reason=?",(native.FROZEN_CHANGE,))
+            native.observe_unavailable(db,a,"source down",now)
+            native.observe_unavailable(db,a,"source still down",now+timedelta(hours=1))
+            self.assertEqual(db.execute("SELECT status FROM native_paper_candidates").fetchone()[0],native.RECOVERY_WAIT)
+            self.assertEqual(db.execute("SELECT count(*) FROM native_paper_restarts").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT forward FROM native_paper_candidates").fetchone()[0],old)
+            self.assertIn("BTC-USD",native.priority_assets(db,"CRYPTO",now.date())[0])
+            later=frame(1605)
+            result=native.run(db,{a:later},{a:M},{},{},now_for(later))
+            self.assertEqual(result["outcomes"],{native.ACTIVE:1})
+            self.assertEqual(db.execute("SELECT count(*) FROM native_paper_restarts").fetchone()[0],1)
+
+    def test_observed_unknown_executor_remains_sealed_not_restarted(self):
+        b=frame();now=now_for(b);a="CRYPTO:BTC-USD"
+        with engine.connect(":memory:") as db,patch.dict(os.environ,{"GITHUB_ACTIONS":"false"}):
+            seed(db,coverage.VERSION,COVERAGE);native.harvest(db)
+            native.run(db,{a:b},{a:M},{},{},now)
+            later=frame(1610);native.run(db,{a:later},{a:M},{},{},now_for(later))
+            old=json.loads(db.execute("SELECT forward FROM native_paper_candidates").fetchone()[0])
+            self.assertGreater(old["observed_bars"],0)
+            old["adapter_sha256"]="obsolete-executor"
+            db.execute("UPDATE native_paper_candidates SET status='conditional_paused',reason=?,forward=?",
+                       (native.FROZEN_CHANGE,native.canonical(old)))
+            future=frame(1620);result=native.run(db,{a:future},{a:M},{},{},now_for(future))
+            self.assertEqual(result["outcomes"],{"conditional_paused":1})
+            self.assertEqual(json.loads(db.execute("SELECT forward FROM native_paper_candidates").fetchone()[0]),old)
+            self.assertEqual(db.execute("SELECT count(*) FROM native_paper_restarts").fetchone()[0],0)
+
     def test_data_only_backlog_fetches_unselected_asset_once_for_all_strategies(self):
         b=frame();now=now_for(b);a="CRYPTO:ETH-USD"
         with engine.connect(":memory:") as db,patch.dict(os.environ,{"GITHUB_ACTIONS":"false"}):

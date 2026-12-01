@@ -33,9 +33,29 @@ def main():
         "conditional_paused":native.get("counts",{}).get("conditional_paused",0),
         "paused_records":len(paused),"paused_reasons":collections.Counter(x["reason"] for x in paused)},ensure_ascii=False))
     for x in active: print("ACTIVE_ISSUE "+json.dumps(x,ensure_ascii=False))
+    print("RECOVERY_OUTCOMES "+json.dumps(native.get("recovery_status_counts",{}),ensure_ascii=False))
+    print("INCIDENT_OUTCOMES "+json.dumps(native.get("incident_recovery_outcomes",[]),ensure_ascii=False))
     grouped=collections.Counter((x["asset"],x["engine"],x["reason"],x["observed_bars"],x["source"]) for x in paused)
     for (asset,engine,reason,bars,source),count in sorted(grouped.items(),key=lambda x:str(x[0])):
         print("CONDITIONAL_PAUSE "+json.dumps({"asset":asset,"engine":engine,"reason":reason,"observed_bars":bars,"source":source,"count":count},ensure_ascii=False))
 
+    if "--probe" in __import__("sys").argv:
+        from concurrent.futures import ThreadPoolExecutor
+        from datetime import UTC,datetime
+        from eaverse import data,history_sources
+        now=datetime.now(UTC)
+        def probe(x):
+            market_name,symbol=x["asset"].split(":",1)
+            market=next(m for m in data.MARKETS if m.name==market_name)
+            try:
+                bars=history_sources.load(market,symbol,now,minimum=1)
+                return {"asset":x["asset"],"status":"VALIDATED","bars":len(bars),"through":str(bars.index[-1].date()),"history_status":bars.attrs.get("history_status")}
+            except Exception as exc:
+                return {"asset":x["asset"],"status":"WAITING_SOURCE","reason":f"{type(exc).__name__}: {exc}"[:500]}
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for result in pool.map(probe,active):
+                print("SOURCE_PROBE "+json.dumps(result,ensure_ascii=False),flush=True)
+
 if __name__=="__main__":
     main()
+

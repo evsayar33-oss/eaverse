@@ -253,42 +253,80 @@ def validated_history(bars,expected,minimum=600):
 
 
 def equity_frame(raw):
+    # yfinance may return an empty DataFrame with a plain object/RangeIndex.
+    # An empty response is missing evidence, not a calendar conversion error.
+    if raw.empty:
+        raise ValueError("Yahoo returned no daily candles")
     bars=raw.rename(columns=str.lower)[data.COLUMNS].copy()
+    if not isinstance(bars.index,pd.DatetimeIndex):
+        if pd.api.types.is_numeric_dtype(bars.index.dtype):
+            raise BistHistoryError("invalid numeric BIST daily date index")
+        bars.index=pd.DatetimeIndex(pd.to_datetime(bars.index,errors="raise"))
     bars.index=bars.index.tz_localize(None).normalize()
-    if not bars.index.is_unique or not bars.index.is_monotonic_increasing:
-        raise BistHistoryError("duplicate or unordered BIST daily bars")
+    if bars.index.hasnans or not bars.index.is_unique or not bars.index.is_monotonic_increasing:
+        raise BistHistoryError("duplicate, invalid or unordered BIST daily bars")
     return bars
 
 
+def exact_daily_candidate(raw,bars,latest,*,overlap_required=False):
+    """Prove the exact completed candle and any shared preceding prices."""
+    corrected=equity_frame(raw)
+    if latest not in corrected.index or invalid_equity_rows(corrected.loc[[latest]]).iloc[0]:
+        raise ValueError("exact-session daily response is missing or invalid")
+    new=corrected.loc[latest]
+    if latest in bars.index:
+        old=bars.loc[latest]
+        comparable=np.isfinite(old) & (old>0)
+        comparable.loc["volume"]=np.isfinite(old["volume"]) and old["volume"]>=0
+        if not np.isclose(old[comparable],new[comparable],rtol=1e-12,atol=0).all():
+            raise BistHistoryError("exact-session daily response conflicts with available OHLCV")
+        if comparable["volume"] and old["volume"]!=new["volume"]:
+            raise BistHistoryError("exact-session daily volume conflicts")
+    shared=corrected.index.intersection(bars.index)
+    shared=shared[shared<latest]
+    good=shared[~invalid_equity_rows(bars.loc[shared]).to_numpy() & ~invalid_equity_rows(corrected.loc[shared]).to_numpy()]
+    if overlap_required and not len(good):
+        raise ValueError("daily range recovery lacks a verified preceding overlap")
+    if len(good):
+        old=bars.loc[good,data.COLUMNS].to_numpy()
+        new_overlap=corrected.loc[good,data.COLUMNS].to_numpy()
+        if not np.isclose(old,new_overlap,rtol=1e-12,atol=0).all() or not np.array_equal(old[:,-1],new_overlap[:,-1]):
+            raise BistHistoryError("daily range recovery conflicts with preceding OHLCV")
+    return corrected.loc[[latest]]
+
+
+def recover_bist_daily(ticker,bars,latest,end):
+    # Same Yahoo ticker, daily interval and adjustment convention. A narrow
+    # one-session response can be empty, while a wider request can be valid.
+    # The wider/rolling requests require an independently matching overlap.
+    attempts=(
+        ({"start":latest.date().isoformat(),"end":end},False,"exact_daily_refetch"),
+        ({"start":(latest-pd.Timedelta(days=10)).date().isoformat(),"end":end},True,"overlap_daily_refetch"),
+        ({"period":"1mo"},True,"overlap_rolling_daily_refetch"),
+    )
+    errors=[]
+    for opts,overlap,label in attempts:
+        try:
+            raw=ticker.history(**opts,interval="1d",auto_adjust=True,actions=False,timeout=15)
+            return exact_daily_candidate(raw,bars,latest,overlap_required=overlap),label
+        except BistHistoryError:
+            # Contradictory actual prices cannot be cherry-picked away.
+            raise
+        except Exception as exc:
+            errors.append(f"{label}: {type(exc).__name__}: {exc}")
+    raise ValueError("; ".join(errors))
+
+
 def bist_completed_history(ticker,bars,completed,end,*,minimum=600):
-    """Recover an actual one-session Yahoo response, then keep a valid suffix."""
+    """Recover an actual same-provider exact session, then keep a valid suffix."""
     latest=completed[-1]
     if len(completed[completed>=bars.index[0]])<minimum:
         raise InsufficientEquityHistory(f"fewer than {minimum} completed bars (short listing history)")
-    refetched=False
+    refetched=None
     if latest not in bars.index or invalid_equity_rows(bars.loc[[latest]]).iloc[0]:
         try:
-            # Yahoo can return null adjusted OHLC in a multi-year response yet
-            # supply the complete DAILY candle for the identical end boundary.
-            # Never use intraday last trade, zero fill, or an inferred close.
-            raw=ticker.history(start=latest.date().isoformat(),end=end,interval="1d",
-                               auto_adjust=True,actions=False,timeout=15)
-            corrected=equity_frame(raw)
-            if not corrected.index.equals(pd.DatetimeIndex([latest])) or invalid_equity_rows(corrected).any():
-                raise ValueError("exact-session daily response is missing or invalid")
-            if latest in bars.index:
-                old=bars.loc[latest]
-                new=corrected.iloc[0]
-                # Remaining valid fields must agree. This prevents mixing
-                # adjustment bases or silently replacing conflicting prices.
-                comparable=np.isfinite(old) & (old>0)
-                comparable.loc["volume"]=np.isfinite(old["volume"]) and old["volume"]>=0
-                if not np.isclose(old[comparable],new[comparable],rtol=1e-12,atol=0).all():
-                    raise ValueError("exact-session daily response conflicts with available OHLCV")
-                if comparable["volume"] and old["volume"]!=new["volume"]:
-                    raise ValueError("exact-session daily volume conflicts")
+            corrected,refetched=recover_bist_daily(ticker,bars,latest,end)
             bars=pd.concat([bars.drop(index=latest,errors="ignore"),corrected]).sort_index()
-            refetched=True
         except Exception as exc:
             raise BistHistoryError(f"BIST latest completed session {latest.date()} unavailable: {type(exc).__name__}: {exc}") from exc
     expected=completed[completed>=bars.index[0]]
@@ -308,8 +346,8 @@ def bist_completed_history(ticker,bars,completed,end,*,minimum=600):
         status="truncated_history_integrity"
     result=validated_history(bars,expected,minimum)
     if refetched:
-        status+=":exact_daily_refetch"
-    result.attrs.update(history_status=status,latest_daily_refetched=refetched,
+        status+=":"+refetched
+    result.attrs.update(history_status=status,latest_daily_refetched=bool(refetched),
                         excluded_history_through=str(anomalies[-1].date()) if len(anomalies) else None)
     return result
 

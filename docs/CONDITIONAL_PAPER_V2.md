@@ -57,3 +57,15 @@ evidence is explicitly identified rather than synthesized.
 
 ## Cross-market data routing and ordinary wait handoff
 The backlog binds each asset to its original market/provider before fetching. After the separate normal PAPER admission stage, all remaining eligible original legacy nominations are handed into conditional evaluation using the original 2-open delayed long-only executor, independent scalar return verification, actual recovery path and unchanged identities. No normal PAPER quota can block conditional evaluation. The original nomination is retained with a handoff status.
+
+
+## Unobserved execution revision recovery (2026-12-01)
+
+A paused, demonstrably zero-observation epoch with an incompatible adapter or
+publication calendar is never extended by accepting an unknown hash. The exact
+previous state is archived once, original provenance and current qualification
+are checked anew, and a passing candidate registers only future bars. All paused
+assets are scheduled; observed incompatible adapters stay sealed until the exact
+frozen contract is available. If data or calendars are missing, the recovery
+remains in `conditional_recovery_waiting` with its original archive, retryable
+without losing the dashboard warning. Revised-price epoch behavior is unchanged.

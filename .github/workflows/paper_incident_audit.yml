@@ -4,16 +4,29 @@ on:
     branches: ['fix/paper-incident-recovery-20261201']
     paths: ['.github/workflows/paper_incident_audit.yml','scripts/paper_incident_audit.py']
   workflow_dispatch:
+  workflow_run:
+    workflows: ['Autonomous research']
+    types: [completed]
+    branches: [main]
 permissions:
   contents: read
 jobs:
   audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: python3 scripts/paper_incident_audit.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: github.event_name == 'push'
+        run: python -m pip install -r requirements.txt
+      - if: github.event_name == 'push'
+        run: python -m scripts.paper_incident_audit --probe
+      - if: github.event_name != 'push'
+        run: python -m scripts.paper_incident_audit
+

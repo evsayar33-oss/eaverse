@@ -10,3 +10,7 @@ class DashboardViewTests(unittest.TestCase):
  def test_archived_integrity_is_not_an_active_incident(self):
   payload={"entries":[{"status":"paused_integrity","data_paused":True},{"status":"revised_before_start","data_paused":False}],"research":{}}
   out=summarize(payload);self.assertEqual(out["paused"],0);self.assertEqual(out["archived_paused"],1);self.assertEqual(out["revised_before_start"],1);self.assertFalse(out["action_required"])
+
+ def test_recovery_wait_remains_actionable(self):
+  out=summarize({"research":{"conditional_paper":{"counts":{"conditional_paused":0,"conditional_recovery_waiting":7}}}})
+  self.assertEqual(out["action_required"],{"Koşullu kurtarma bekleyen":7})

@@ -157,6 +157,7 @@ def render_paper(item):
 
 MONITOR_LABELS={
     "conditional_active":"Aktif koşullu PAPER","conditional_paused":"Veri bütünlüğü durdu",
+    "conditional_recovery_waiting":"Kurtarma için gerçek veri bekliyor",
     "conditional_completed_positive":"Pozitif tamamlandı","conditional_completed_failed":"Olumsuz tamamlandı",
     "qualified_waiting_capacity":"Eski kabul kuyruğu",
     "forward_research_active":"İleri test aktif","forward_research_integrity_hold":"Veri bütünlüğü bekliyor",
@@ -262,6 +263,8 @@ def render_conditional_monitor(research):
     for i,(label,k) in enumerate((("Aktif","conditional_active"),("Pozitif tamamlandı","conditional_completed_positive"),
                                   ("Olumsuz tamamlandı","conditional_completed_failed"),("Bütünlük duruşu","conditional_paused"))):
         cols[i].metric(label,counts.get(k,0))
+    st.caption(f"Kurtarma bekleyen: {counts.get('conditional_recovery_waiting',0)}. Eski kayıtlar mühürlüdür; güncel kaynakla yeniden doğrulama sonucu ayrı izlenir.")
+    if report.get("recovery_status_counts"):st.json(report["recovery_status_counts"],expanded=False)
     st.caption("Normal PAPER ve canlı işlem onayı değildir. Her satır ayrı varlık ve sabit strateji; ileri bar sayısı gelecekteki gerçek kapanışlardan gelir.")
     rows=report.get("records") or []
     active=sum(r.get("status")=="conditional_active" for r in rows)
@@ -665,3 +668,4 @@ def live_view():
 
 st.title("Eaverse PAPER izlemesi")
 live_view()
+
