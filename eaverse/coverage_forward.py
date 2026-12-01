@@ -187,8 +187,8 @@ def run(db,panel,markets,dates,cutoffs,now,seconds=25):
         if time.monotonic()>=deadline:
             break
         last,visit=existing.get(asset,('',0));today=now.date().isoformat()
-        if last and last[:10]>=today:
-            continue
+        # New ranks may advance on every scheduled cycle; an unchanged daily
+        # observation itself is still checked at most once per day.
         for frame in ('1d','1w'):
             counts['ranks_visited']+=int(enqueue(db,asset,frame,visit))
         # Both new and existing trials have a reserved turn. Oldest checked

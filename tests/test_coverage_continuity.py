@@ -78,3 +78,11 @@ class IndependentCatalog(unittest.TestCase):
         row=self.db.execute('SELECT * FROM independent_forward_trials').fetchone()
         with self.assertRaisesRegex(ValueError,'prefix revised'):
             f.advance(self.db,row,changed,self.market,{},{},stamp)
+
+    def test_new_ranks_advance_on_same_calendar_day(self):
+        from datetime import UTC,datetime,timedelta
+        f=self.f;now=datetime(2026,3,1,tzinfo=UTC)
+        with patch.object(f,'prepared',side_effect=f.native.Waiting('waiting_history','short')):
+            for i in range(3):
+                f.run(self.db,{'CRYPTO:X':self.bars},{'CRYPTO:X':self.market},{},{},now+timedelta(hours=i),seconds=30)
+        self.assertEqual(int(f.summary(self.db)['catalog_slots_visited']),6)
