@@ -77,9 +77,7 @@ def central_review(row, spec, bars, now, d, v):
     try:
         from research.portfolio_qualification.eaverse_coverage import audit_record
     except ImportError:
-        if os.getenv("GITHUB_ACTIONS")=="true":
-            return None
-        return {"status":"local_test_only","paper_approved":False,"live_allowed":False}
+        return None
     return audit_record({"version":row["version"],"asset":row["asset"],"id":research.digest(spec),
                          "spec":row["spec"],"source":"coinbase","snapshot":data.fingerprint(bars),
                          "asof":str(bars.index[-1].date()),"code":os.getenv("GITHUB_SHA","local"),
@@ -140,12 +138,21 @@ def recover(db, asset, market, bars, now):
               "old_origin_sha256":row["digest"],"old_observed_sha256":row["history_digest"],
               "new_source_sha256":data.fingerprint(exact),"source":"coinbase",
               "discovery":discovery,"validation":validation,"superlab_receipt":receipt}
-    accepted=(discovery["pass"] and validation["pass"] and validation["execution_audit"]["status"]=="matched")
+    failures=[label for label, passed in (("discovery",discovery["pass"]),("validation",validation["pass"]),
+                                         ("execution_audit",validation["execution_audit"]["status"]=="matched")) if not passed]
+    accepted=not failures
+    if failures:
+        evidence["reason"]="failed_"+ "_and_".join(failures)
     if accepted:
         now=max(now,datetime.now(UTC)) if os.getenv("GITHUB_ACTIONS")=="true" else now
         start=max(now.date()+timedelta(days=1),bars.index[-1].date()+timedelta(days=1)).isoformat()
         anchor=bars.iloc[-400:]; cutoff=str(anchor.index[-1].date())
         previous=db.execute("SELECT count(*) FROM paper WHERE asset=? AND status='paused_integrity'",(asset,)).fetchone()[0]
+        if row["status"]=="paused_integrity":
+            from .paper_admission import CAPACITY
+            active=db.execute("SELECT count(*) FROM paper WHERE status='active' AND asset LIKE 'CRYPTO:%'").fetchone()[0]
+            if active>=CAPACITY["CRYPTO"]:
+                return {"status":"waiting","reason":"PAPER capacity reserved for existing active observations"},bars
         if origin.get("revision_replaces") or previous>=2:
             evidence["status"]="recheck_rejected"
             evidence["reason"]="repeated_provider_revision_quarantine"

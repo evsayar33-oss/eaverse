@@ -36,7 +36,7 @@ def status(item):
         if recovery.get("status")=="restarted":
             return "Eski PAPER mühürlendi; yeni dönem açıldı"
         if recovery.get("status")=="recheck_rejected":
-            return "Veri revizyonu; yeniden doğrulama geçilemedi"
+            return "Veri revizyonu; yeni PAPER uygun bulunmadı"
         return "Veri bütünlüğü nedeniyle durduruldu"
     if item["data_paused"]:
         return "Veri kontrolü bekliyor"
@@ -135,6 +135,13 @@ def render_paper(item):
         st.warning("Veri veya PAPER sürekliliği doğrulanamadı. Son doğrulanmış ölçüm gösteriliyor.")
         if item.get("data_error"):
             st.caption(item["data_error"])
+        recovery=(item.get("result") or {}).get("revision_recovery",{})
+        if recovery:
+            st.caption(f"Kaynakta değişen mum: {recovery.get('changed_candles','—')} · Sonuç: {status(item)}")
+            if recovery.get("reason"):
+                st.caption(recovery["reason"])
+            if recovery.get("replacement_sequence"):
+                st.caption(f"Yeni PAPER: #{recovery['replacement_sequence']}")
     if progress.get("curve"):
         series = pd.DataFrame(progress["curve"]).rename(columns={"strategy": "Strateji", "benchmark": "Al-tut"})
         series["date"] = pd.to_datetime(series["date"])
