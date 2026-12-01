@@ -67,6 +67,10 @@ CREATE TABLE IF NOT EXISTS native_paper_restarts(
 """
 PENDING = ("queued","waiting_source","waiting_calendar","waiting_history","qualified_waiting_capacity","policy_recheck")
 ACTIVE = "conditional_active"
+RECOVERY_WAIT = "conditional_recovery_waiting"
+FROZEN_CHANGE = "frozen native executor/source/cost changed"
+PRICE_CHANGE = "frozen native PAPER price prefix"
+EVENT_CHANGE = "frozen native PAPER publication history revised"
 
 
 def canonical(value):
@@ -713,11 +717,63 @@ def advance(db,row,bars,market,dates,cutoffs,now):
     return status
 
 
+def restartable(row,reason):
+    """Unknown executor/calendar changes may restart only a truly unobserved epoch."""
+    try:
+        state=json.loads(row["forward"] or "{}")
+    except (ValueError,TypeError):
+        return False
+    if not isinstance(state,dict):
+        return False
+    if PRICE_CHANGE in reason:
+        # Keep the existing audited revised-price policy, including started epochs.
+        return bool(state)
+    return (reason in (FROZEN_CHANGE,EVENT_CHANGE)
+            and type(state.get("observed_bars")) is int and state["observed_bars"]==0
+            and not state.get("metrics") and not state.get("first_observed")
+            and not state.get("observed_through"))
+
+
+def seal_recovery(db,row,reason,now):
+    # When data is unavailable, the same old epoch can be retried many times.
+    # Archive that exact state once, including immutable evidence and adapter.
+    previous=db.execute("""SELECT 1 FROM native_paper_restarts
+        WHERE version=? AND asset=? AND id=? AND json_extract(previous,'$.forward')=? LIMIT 1""",
+        (row["version"],row["asset"],row["id"],row["forward"])).fetchone()
+    if previous is None:
+        db.execute("INSERT INTO native_paper_restarts VALUES (?,?,?,?,?,?)",
+                   (row["version"],row["asset"],row["id"],now.isoformat(),canonical(dict(row)),reason))
+
+
+def recovery_wait(db,row,reason,detail,now):
+    seal_recovery(db,row,reason,now)
+    update(db,row,RECOVERY_WAIT,detail[:220],now)
+    return RECOVERY_WAIT
+
+
+def recover_epoch(db,row,bars,market,dates,cutoffs,now,reason):
+    """Seal, prove original identity, then rerun the unchanged qualification."""
+    seal_recovery(db,row,reason,now)
+    try:
+        original=json.loads(row["record"])
+        if any(original.get(k)!=row[k] for k in ("version","asset","id","source","asof")):
+            raise ValueError("recovery original record provenance mismatch")
+        return admit(db,row,bars,market,dates,cutoffs,now)
+    except Waiting as exc:
+        update(db,row,RECOVERY_WAIT,f"{exc.status}: {exc}"[:220],now)
+        return RECOVERY_WAIT
+    except (ValueError,KeyError,TypeError,IndexError,ArithmeticError) as exc:
+        update(db,row,"invalid_evidence",str(exc)[:220],now)
+        return "invalid_evidence"
+
+
 def priority_assets(db,market,today):
     """One data fetch per asset, not one per strategy. New and due work is fair."""
     active=[r[0].split(":",1)[1] for r in db.execute("""SELECT asset FROM native_paper_candidates
-       WHERE status=? AND asset LIKE ? AND (checked IS NULL OR substr(checked,1,10)<?)
-       GROUP BY asset ORDER BY min(coalesce(checked,'')),asset""",(ACTIVE,market+":%",today.isoformat()))]
+       WHERE asset LIKE ? AND (status IN ('conditional_paused','conditional_recovery_waiting')
+          OR (status=? AND (checked IS NULL OR substr(checked,1,10)<? OR reason IS NOT NULL)))
+       GROUP BY asset ORDER BY min(CASE WHEN status IN ('conditional_paused','conditional_recovery_waiting') THEN 0 ELSE 1 END),
+          min(coalesce(checked,'')),asset""",(market+":%",ACTIVE,today.isoformat()))]
     candidates=[r[0].split(":",1)[1] for r in db.execute("""SELECT asset FROM native_paper_candidates
        WHERE status IN ('queued','waiting_source','waiting_calendar','waiting_history','qualified_waiting_capacity','policy_recheck')
          AND asset LIKE ? AND (checked IS NULL OR substr(checked,1,10)<?)
@@ -731,8 +787,8 @@ def run(db,aligned_panel,aligned_markets,dates,cutoffs,now,seconds=BACKLOG_SECON
     deadline=time.monotonic()+seconds
     counts={};checked=0
     active=list(db.execute("""SELECT * FROM native_paper_candidates
-        WHERE status=? OR (status='conditional_paused' AND reason LIKE '%frozen native PAPER price prefix%')
-        ORDER BY checked,asset,id""",(ACTIVE,)))
+        WHERE status IN (?,'conditional_paused','conditional_recovery_waiting')
+        ORDER BY CASE WHEN status IN ('conditional_paused','conditional_recovery_waiting') THEN 0 ELSE 1 END,checked,asset,id""",(ACTIVE,)))
     # Reserve half the lane for unscreened work so a large observation registry
     # cannot prevent additional admissions. Remaining time is shared below.
     active_deadline=time.monotonic()+seconds/2
@@ -742,36 +798,26 @@ def run(db,aligned_panel,aligned_markets,dates,cutoffs,now,seconds=BACKLOG_SECON
         asset=row["asset"]
         if asset not in aligned_panel:
             continue
-        if row["checked"] and row["checked"][:10]>=now.date().isoformat() and not row["reason"]:
+        if row["status"]==ACTIVE and row["checked"] and row["checked"][:10]>=now.date().isoformat() and not row["reason"]:
             continue
         db.execute("SAVEPOINT native_forward")
         try:
-            status=advance(db,row,aligned_panel[asset],aligned_markets[asset],dates,cutoffs,now)
+            if row["status"]==RECOVERY_WAIT or (row["status"]=="conditional_paused" and restartable(row,row["reason"] or "")):
+                status=recover_epoch(db,row,aligned_panel[asset],aligned_markets[asset],dates,cutoffs,now,row["reason"] or "sealed recovery")
+            else:
+                status=advance(db,row,aligned_panel[asset],aligned_markets[asset],dates,cutoffs,now)
         except Waiting as exc:
             db.execute("ROLLBACK TO native_forward")
-            update(db,row,ACTIVE,str(exc),now)
+            # An actually observed paused experiment cannot be silently resumed
+            # just because its previous mismatch is temporarily untestable.
+            update(db,row,row["status"],str(exc),now)
             status="forward_waiting"
         except (ValueError,KeyError,TypeError,IndexError,ArithmeticError) as exc:
             db.execute("ROLLBACK TO native_forward")
             reason=str(exc)[:220]
-            state=json.loads(row["forward"] or "{}")
-            if "frozen native PAPER price prefix" in reason:
-                # Provider corrections must never extend the old forward path, but
-                # they also must not strand the strategy forever. Seal the entire
-                # previous epoch, independently requalify the exact frozen strategy
-                # on the corrected prefix and register a new prospective epoch from
-                # the current time. No revised bar is counted as forward evidence.
-                db.execute("INSERT OR IGNORE INTO native_paper_restarts VALUES (?,?,?,?,?,?)",
-                    (row["version"],row["asset"],row["id"],now.isoformat(),canonical(dict(row)),reason))
-                try:
-                    status=admit(db,row,aligned_panel[asset],aligned_markets[asset],dates,cutoffs,now)
-                except Waiting as exc2:
-                    update(db,row,exc2.status,str(exc2),now)
-                    status=exc2.status
-                except (ValueError,KeyError,TypeError,IndexError,ArithmeticError) as exc2:
-                    update(db,row,"invalid_evidence",str(exc2)[:220],now)
-                    status="invalid_evidence"
-            elif row["reason"]==reason:
+            if restartable(row,reason):
+                status=recover_epoch(db,row,aligned_panel[asset],aligned_markets[asset],dates,cutoffs,now,reason)
+            elif row["status"]=="conditional_paused" or row["reason"]==reason:
                 update(db,row,"conditional_paused",reason,now)
                 status="conditional_paused"
             else:
@@ -812,6 +858,11 @@ def run(db,aligned_panel,aligned_markets,dates,cutoffs,now,seconds=BACKLOG_SECON
     return {"outcomes":counts,"checked_this_run":checked,"runtime_bound_seconds":seconds}
 
 def observe_unavailable(db,asset,error,now):
+    # A transport/short-history problem is not a failed strategy. Keep the
+    # incident visible and the old epoch sealed until a real recheck is possible.
+    for row in list(db.execute("SELECT * FROM native_paper_candidates WHERE asset=? AND status IN ('conditional_paused','conditional_recovery_waiting')",(asset,))):
+        if row["status"]==RECOVERY_WAIT or restartable(row,row["reason"] or ""):
+            recovery_wait(db,row,row["reason"] or "sealed recovery",f"waiting_source: {error}",now)
     db.execute("""UPDATE native_paper_candidates SET reason=?,checked=?
         WHERE asset=? AND status=?""",(error[:220],now.isoformat(),asset,ACTIVE))
     db.execute("""UPDATE native_paper_candidates SET status='waiting_source',reason=?,checked=?
@@ -855,7 +906,16 @@ def summary(db):
                           "status":r["status"],"reason":r["reason"],"discovery_net":evidence["discovery"].get("net"),
                           "validation_net":evidence["validation"].get("net"),
                           "validation_drawdown":evidence["validation"].get("drawdown")})
+    recovery_counts={r[0]:r[1] for r in db.execute("""SELECT c.status,count(*) FROM native_paper_candidates c
+        WHERE EXISTS (SELECT 1 FROM native_paper_restarts r WHERE r.version=c.version AND r.asset=c.asset AND r.id=c.id)
+        GROUP BY c.status""")}
+    incident_outcomes=[dict(r) for r in db.execute("""SELECT c.asset,c.version AS engine,c.status,c.reason,count(*) AS count
+        FROM native_paper_candidates c WHERE EXISTS (SELECT 1 FROM native_paper_restarts r
+        WHERE r.version=c.version AND r.asset=c.asset AND r.id=c.id AND r.reason=?
+          AND json_extract(r.previous,'$.status')='conditional_paused')
+        GROUP BY c.asset,c.version,c.status,c.reason ORDER BY c.asset,c.version,c.status""",(FROZEN_CHANGE,))]
     return {"version":VERSION,"total":sum(counts.values()),"counts":counts,"by_engine":by_engine,
+            "recovery_status_counts":recovery_counts,"incident_recovery_outcomes":incident_outcomes,
             "reasons":reasons,"records":rows,"decisions":decisions,
             "policy_migrations":db.execute("SELECT count(*) FROM native_paper_policy_migration").fetchone()[0],
             "zero_bar_restarts":db.execute("SELECT count(*) FROM native_paper_restarts").fetchone()[0],"capacity":None,"unlimited_conditional_capacity":True,"risk_policy":recovery_risk.VERSION,
