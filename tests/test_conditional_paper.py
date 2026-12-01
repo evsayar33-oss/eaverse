@@ -164,7 +164,7 @@ class NativePaperTests(unittest.TestCase):
             self.assertEqual(result[0]["added"],1)
             self.assertEqual(native.summary(db)["counts"],{"queued":1})
 
-    def test_revised_source_pauses_without_rewriting_frozen_progress(self):
+    def test_revised_source_seals_old_epoch_and_restarts_without_backfill(self):
         b=frame();now=now_for(b)
         with engine.connect(":memory:") as db,patch.dict(os.environ,{"GITHUB_ACTIONS":"false"}):
             seed(db,coverage.VERSION,COVERAGE);native.harvest(db)
@@ -172,14 +172,19 @@ class NativePaperTests(unittest.TestCase):
             native.run(db,{a:b},{a:M},{},{},now)
             more=frame(1610);native.run(db,{a:more},{a:M},{},{},now_for(more))
             old=db.execute("SELECT forward FROM native_paper_candidates").fetchone()[0]
+            self.assertGreater(json.loads(old)["observed_bars"],0)
             changed=frame(1611);changed.loc[changed.index[50],"close"]*=1.001
-            r=native.run(db,{a:changed},{a:M},{},{},now_for(changed))
-            self.assertEqual(r["outcomes"],{"forward_integrity_waiting":1})
-            r=native.run(db,{a:changed},{a:M},{},{},now_for(changed)+timedelta(days=1))
-            self.assertEqual(r["outcomes"],{"conditional_paused":1})
+            restarted=now_for(changed)
+            r=native.run(db,{a:changed},{a:M},{},{},restarted)
+            self.assertEqual(r["outcomes"],{"conditional_active":1},r)
             row=db.execute("SELECT * FROM native_paper_candidates").fetchone()
-            self.assertEqual(row["forward"],old)
-            self.assertIn("price prefix",row["reason"])
+            fresh=json.loads(row["forward"])
+            self.assertEqual(row["status"],"conditional_active")
+            self.assertEqual(fresh["registered_date"],restarted.date().isoformat())
+            self.assertEqual(fresh["observed_bars"],0)
+            archived=db.execute("SELECT previous,reason FROM native_paper_restarts").fetchone()
+            self.assertEqual(json.loads(archived["previous"])["forward"],old)
+            self.assertIn("price prefix",archived["reason"])
 
     def test_weekly_forward_never_counts_registration_week(self):
         b=frame(3000)
