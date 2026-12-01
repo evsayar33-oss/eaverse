@@ -1,0 +1,19 @@
+name: PAPER incident audit (read only)
+on:
+  push:
+    branches: ['fix/paper-incident-recovery-20261201']
+    paths: ['.github/workflows/paper_incident_audit.yml','scripts/paper_incident_audit.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/paper_incident_audit.py
