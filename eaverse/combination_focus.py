@@ -7,6 +7,7 @@ every core design to be visited; blocked or unavailable data stays explicit.
 from __future__ import annotations
 
 import time
+from pathlib import Path
 from datetime import timedelta
 from itertools import zip_longest
 
@@ -18,7 +19,7 @@ SECONDS = 180
 BASE_SLOTS = 2048
 MAX_SLOTS = 8192
 EXTRA_BYTES = 16 * 1024 * 1024  # one existing archive batch of additional payload
-CHECKPOINT_HEADROOM = checkpoint.LIMIT * 2 // 3
+CHECKPOINT_HEADROOM = None  # optional test/diagnostic override; real limit is measured
 STORAGE_CHECK_EVERY = 32
 REVISIT_EVERY = 4
 STATE = """CREATE TABLE IF NOT EXISTS combination_focus_state(
@@ -129,6 +130,14 @@ def storage_bytes(db):
     return pages*page_size,(pages-free)*page_size
 
 
+def storage_headroom(db,allocated):
+    if CHECKPOINT_HEADROOM is not None:
+        return CHECKPOINT_HEADROOM
+    filename=db.execute("PRAGMA database_list").fetchone()[2]
+    path=Path(filename) if filename else Path.cwd()/"research.sqlite"
+    return checkpoint.disk_capacity(path,current_bytes=allocated)["max_working_ledger_bytes"]
+
+
 def batch(db,asset,market,bars,dates,cutoffs,*,deadline,max_slots=MAX_SLOTS,event_enabled=True,mode="foundation"):
     started=time.monotonic()
     initialize(db)
@@ -156,7 +165,7 @@ def batch(db,asset,market,bars,dates,cutoffs,*,deadline,max_slots=MAX_SLOTS,even
             allocated,used=storage_bytes(db)
             if extension_storage is None:
                 extension_storage=used
-            if allocated>=CHECKPOINT_HEADROOM or used-extension_storage>=EXTRA_BYTES:
+            if allocated>=storage_headroom(db,allocated) or used-extension_storage>=EXTRA_BYTES:
                 stop_reason="storage_headroom"
                 break
         unvisited=[(f,l) for f,l in core if cr.cursor(db,asset,f,l)<cr.total(f,l)]
