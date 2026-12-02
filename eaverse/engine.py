@@ -512,9 +512,20 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
                 if symbol not in selected:
                     # At most one extra research asset, never displace existing PAPER.
                     selected.insert(0, symbol)
-            if market.name=="CRYPTO":
-                for pending in reversed(paper_recovery.pending_assets(db)[:4]):
-                    symbol=pending.split(":",1)[1]
+            pending=paper_recovery.pending_assets(db,market.name)
+            # Retry a bounded rotating set of paused equities within the
+            # existing scan budget, without displacing active PAPER.
+            if market.name!="CRYPTO" and pending:
+                offset=now.date().toordinal()%len(pending)
+                pending=pending[offset:]+pending[:offset]
+                recovery_symbols=[a.split(":",1)[1] for a in pending[:4]]
+                cohort_symbols=set(cohort.active_assets(db,market))
+                prefix=[s for s in selected if s in active_symbols or s in cohort_symbols]
+                broad=[s for s in selected if s not in prefix and s not in recovery_symbols]
+                selected=(prefix+list(dict.fromkeys(s for s in recovery_symbols if s not in prefix))+broad)[:max(len(selected),len(prefix))]
+            elif market.name=="CRYPTO":
+                for asset in reversed(pending[:4]):
+                    symbol=asset.split(":",1)[1]
                     if symbol not in selected:
                         selected.insert(0,symbol)
             catalogs[market.name] = symbols
@@ -600,7 +611,8 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
         for (market, symbol), (bars, failure) in zip(batch, prices):
             asset = f"{market.name}:{symbol}"
             tracked = db.execute("SELECT 1 FROM paper WHERE asset=? AND status='active'", (asset,)).fetchone()
-            recovery_pending = market.source=="coinbase" and paper_recovery.candidate(db,asset) is not None
+            recovery_row = paper_recovery.candidate(db,asset)
+            recovery_pending = recovery_row is not None and json.loads(recovery_row["origin"]).get("source")==market.source
             paper_remaining.discard(asset)
             if asset==focus_asset:
                 focus_data=(market,bars,failure)
@@ -645,7 +657,11 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
                                 print("PAPER revision recovery", asset, recovery["status"], recovery.get("reason",""),
                                       "changed candles",recovery.get("changed_candles"),flush=True)
                             if recovery and recovery["status"]=="waiting":
-                                raise ValueError("PAPER Coinbase revision recovery waiting: "+recovery["reason"])
+                                # Active equities keep the existing two-strike
+                                # fingerprint hold; paused rows keep their own
+                                # original evidence while recovery is pending.
+                                if market.source!="yahoo" or not tracked:
+                                    raise ValueError("PAPER revision recovery waiting: "+recovery["reason"])
                             recheck_pending(db, asset, market, paper_bars, now)
                             paper = advance_paper(db, asset, paper_bars)
                             extend_active_history(db, asset, bars, market)

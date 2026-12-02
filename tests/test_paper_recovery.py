@@ -89,3 +89,91 @@ class CoinbaseRecoveryTests(unittest.TestCase):
         with patch.object(data,"candle_request",side_effect=pages):
             with self.assertRaises(ValueError):
                 recovery.exact_coinbase("LINK-USD",start.date().isoformat(),end)
+
+
+class EquityRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        import pandas as pd
+        self.db=engine.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.market=data.MARKETS[1]
+        self.asset="US:AMDL"
+        self.now=datetime(2026,12,2,10,tzinfo=UTC)
+        sessions=recovery.equity_sessions(self.market,"2022-01-01","2026-12-01")
+        self.bars=market_frame(len(sessions)).set_axis(sessions)
+        self.spec=next(research.catalog())
+        self.anchor=self.bars.index[-405]
+        self.cutoff=self.bars.index[-6]
+        self.cursor=self.bars.index[-1]
+        prefix=self.bars.loc[self.anchor:]
+        self.db.execute("""INSERT INTO paper(asset,spec,cost,start,anchor,cutoff,digest,cursor,history_digest,version,policy,origin,status,result)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'paused_integrity',?)""",
+            (self.asset,research.canonical(self.spec),self.market.cost_bps,engine.date(self.bars.index[-5]),
+             engine.date(self.anchor),engine.date(self.cutoff),data.fingerprint(prefix.loc[:self.cutoff]),
+             engine.date(self.cursor),data.fingerprint(prefix),research.VERSION,research.canonical(research.POLICY),
+             research.canonical({"source":"yahoo","id":research.digest(self.spec),"periods":252}),
+             research.canonical({"reason":"persistent_source_integrity_failure","error":"previously observed PAPER candles were revised or are missing"})))
+        self.row=dict(self.db.execute("SELECT * FROM paper").fetchone())
+        paper_archive.capture(self.db,self.row,prefix)
+        self.db.execute("INSERT INTO paper_progress VALUES(?,?)",(self.row["sequence"],'{"bars":4}'))
+        self.revised=self.bars.copy()
+        self.revised.loc[self.cursor,"volume"]+=1
+
+    def execute(self, bars, exact, passed=True):
+        with patch.object(recovery,"exact_yahoo",return_value=exact.loc[self.anchor:]),              patch.object(research,"history_metrics",return_value={"pass":passed,"net":.03}) as metrics,              patch.object(recovery.reference,"audit_validation",return_value={"status":"matched"}),              patch.object(recovery,"central_review",return_value={"live_allowed":False}):
+            result=recovery.recover(self.db,self.asset,self.market,bars,self.now)[0]
+            if metrics.called:
+                self.assertEqual(metrics.call_args.args[-1],252)
+            return result
+
+    def test_exact_return_resumes_original_without_replacing_evidence(self):
+        self.assertIn(self.asset,recovery.pending_assets(self.db,"US"))
+        self.assertEqual(self.execute(self.bars,self.bars)["status"],"resumed")
+        row=self.db.execute("SELECT * FROM paper").fetchone()
+        self.assertEqual(row["status"],"active")
+        for key in ("sequence","digest","history_digest","cursor","origin","spec","start"):
+            self.assertEqual(row[key],self.row[key])
+        self.assertEqual(self.db.execute("SELECT metrics FROM paper_progress").fetchone()[0],'{"bars":4}')
+        self.assertEqual(recovery.pending_assets(self.db,"US"),[])
+
+    def test_confirmed_revision_seals_original_and_starts_future_session_only(self):
+        out=self.execute(self.revised,self.revised)
+        self.assertEqual(out["status"],"restarted")
+        old,new=list(self.db.execute("SELECT * FROM paper ORDER BY sequence"))
+        self.assertEqual(old["status"],"paused_integrity")
+        self.assertEqual(old["history_digest"],self.row["history_digest"])
+        self.assertEqual(old["cursor"],self.row["cursor"])
+        self.assertEqual(new["status"],"active")
+        self.assertIsNone(new["cursor"])
+        self.assertGreater(new["start"],self.now.date().isoformat())
+        self.assertEqual(json.loads(new["origin"])["periods"],252)
+        self.assertEqual(self.db.execute("SELECT metrics FROM paper_progress").fetchone()[0],'{"bars":4}')
+        original,_=paper_archive.read_prefix(self.db,self.row["sequence"])
+        self.assertEqual(data.fingerprint(original),self.row["history_digest"])
+
+    def test_disagreeing_or_missing_data_cannot_resume_or_requalify(self):
+        missing=self.revised.drop(self.cursor)
+        for bars,exact in ((self.revised,self.bars),(missing,missing)):
+            self.assertEqual(self.execute(bars,exact)["status"],"waiting")
+            self.assertEqual(dict(self.db.execute("SELECT * FROM paper").fetchone()),self.row)
+
+    def test_exact_request_rejects_missing_exchange_session(self):
+        with patch.object(recovery.history_sources,"equities_long",return_value=self.bars.loc[self.anchor:].drop(self.cursor)):
+            with self.assertRaises(ValueError):
+                recovery.exact_yahoo("AMDL",self.market,engine.date(self.anchor),self.now,self.cursor)
+
+    def test_repeated_revision_keeps_quarantine_even_when_qualification_passes(self):
+        self.db.execute("""INSERT INTO paper(asset,spec,cost,start,anchor,cutoff,digest,version,policy,origin,status)
+            SELECT asset,spec,cost,start,anchor,cutoff,digest,version,policy,origin,'revised_before_start' FROM paper""")
+        # Give the old retired record a prior sequence so the observed row is
+        # still the latest eligible epoch.
+        self.db.execute("UPDATE paper SET sequence=0 WHERE status='revised_before_start'")
+        out=self.execute(self.revised,self.revised)
+        self.assertEqual(out["reason"],"repeated_provider_revision_quarantine")
+        self.assertEqual(self.db.execute("SELECT count(*) FROM paper WHERE status='active'").fetchone()[0],0)
+
+    def test_capacity_limit_prevents_resuming_paused_equity(self):
+        from eaverse import paper_admission
+        with patch.dict(paper_admission.CAPACITY,{"US":0}):
+            self.assertEqual(self.execute(self.bars,self.bars)["status"],"waiting")
+        self.assertEqual(dict(self.db.execute("SELECT * FROM paper").fetchone()),self.row)

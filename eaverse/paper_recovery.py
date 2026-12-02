@@ -1,4 +1,4 @@
-"""Requalify observed Coinbase PAPER epochs after a confirmed provider revision.
+"""Requalify observed PAPER epochs after a confirmed provider revision.
 
 A changed provider history cannot be used to extend frozen PAPER evidence.
 The old record, cursor, progress and candle archive are retained. A fresh
@@ -22,7 +22,7 @@ def candidate(db, asset):
         return None
     if row["policy"] not in (research.canonical(research.POLICY), research.canonical(research.LEGACY_POLICY)):
         return None
-    if json.loads(row["origin"]).get("source") != "coinbase":
+    if json.loads(row["origin"]).get("source") not in {"coinbase", "yahoo"}:
         return None
     if row["status"] == "active":
         return row
@@ -36,11 +36,11 @@ def candidate(db, asset):
     return None
 
 
-def pending_assets(db):
+def pending_assets(db, market_name="CRYPTO"):
     rows=db.execute("""SELECT DISTINCT asset FROM paper WHERE
-        status='paused_integrity' AND asset LIKE 'CRYPTO:%' AND cursor IS NOT NULL
+        status='paused_integrity' AND asset LIKE ? AND cursor IS NOT NULL
         AND json_extract(result,'$.reason')='persistent_source_integrity_failure'
-        AND json_extract(result,'$.revision_recovery') IS NULL ORDER BY asset""")
+        AND json_extract(result,'$.revision_recovery') IS NULL ORDER BY asset""", (market_name+":%",))
     return [r[0] for r in rows if (row:=candidate(db,r[0])) is not None and row["status"]=="paused_integrity"]
 
 
@@ -73,13 +73,36 @@ def exact_coinbase(symbol, anchor, end):
     return history_sources.validated_history(bars,expected,minimum=1)
 
 
+def equity_sessions(market, anchor, end):
+    sessions=history_sources.equity_calendar(market.calendar, pd.Timestamp(end).date()).sessions
+    if sessions.tz is not None:
+        sessions=sessions.tz_localize(None)
+    return sessions[(sessions>=pd.Timestamp(anchor)) & (sessions<=pd.Timestamp(end))]
+
+
+def exact_yahoo(symbol, market, anchor, now, through):
+    """Refetch the same adjusted daily convention over the frozen window."""
+    frame=history_sources.equities_long(symbol,market,now,start=anchor,minimum=1)
+    expected=equity_sessions(market,anchor,through)
+    return history_sources.validated_history(frame,expected,minimum=1)
+
+
+def capacity_available(db, row, market):
+    if row["status"]=="active":
+        return True
+    from .paper_admission import CAPACITY
+    active=db.execute("SELECT count(*) FROM paper WHERE status='active' AND asset LIKE ?",
+                      (market.name+":%",)).fetchone()[0]
+    return active<CAPACITY[market.name]
+
+
 def central_review(row, spec, bars, now, d, v):
     try:
         from research.portfolio_qualification.eaverse_coverage import audit_record
     except ImportError:
         return None
     return audit_record({"version":row["version"],"asset":row["asset"],"id":research.digest(spec),
-                         "spec":row["spec"],"source":"coinbase","snapshot":data.fingerprint(bars),
+                         "spec":row["spec"],"source":json.loads(row["origin"])["source"],"snapshot":data.fingerprint(bars),
                          "asof":str(bars.index[-1].date()),"code":os.getenv("GITHUB_SHA","local"),
                          "policy":research.canonical(research.POLICY),"discovered":research.canonical(d),
                          "validated":research.canonical(v)}, "technical")
@@ -87,10 +110,10 @@ def central_review(row, spec, bars, now, d, v):
 
 def recover(db, asset, market, bars, now):
     """Return (outcome, PAPER frame). No state mutation on unconfirmed revision."""
-    if market.source!="coinbase" or market.name!="CRYPTO":
+    if (market.source,market.name) not in {("coinbase","CRYPTO"),("yahoo","US"),("yahoo","BIST")}:
         return None,bars
     row=candidate(db,asset)
-    if row is None:
+    if row is None or json.loads(row["origin"]).get("source") != market.source:
         return None,bars
     current=bars.loc[row["anchor"]:]
     def matches(frame):
@@ -99,19 +122,25 @@ def recover(db, asset, market, bars, now):
     if matches(current) and row["status"]=="active":
         return None,bars
     old,source=paper_archive.read_prefix(db,row["sequence"])
-    expected=pd.date_range(row["anchor"],row["cursor"],freq="D")
-    if old is None or source!="coinbase" or not old.index.equals(expected) or not matches(old):
+    expected=(equity_sessions(market,row["anchor"],row["cursor"]) if market.calendar else
+              pd.date_range(row["anchor"],row["cursor"],freq="D"))
+    if old is None or source!=market.source or not old.index.equals(expected) or not matches(old):
         return {"status":"waiting","reason":"frozen archive unavailable or invalid"},bars
+    if current.empty:
+        return {"status":"waiting","reason":"current source omits frozen window"},bars
     end=history_sources.closed_end(now)
     try:
-        exact=exact_coinbase(asset.split(":",1)[1],row["anchor"],end)
+        exact=(exact_yahoo(asset.split(":",1)[1],market,row["anchor"],now,current.index[-1])
+               if market.source=="yahoo" else exact_coinbase(asset.split(":",1)[1],row["anchor"],end))
     except (OSError,ValueError,TypeError,RuntimeError) as exc:
         return {"status":"waiting","reason":f"same-source recovery: {exc}"[:240]},bars
-    if data.fingerprint(exact)!=data.fingerprint(current):
-        return {"status":"waiting","reason":"Coinbase requests disagree; frozen evidence unchanged"},bars
+    if not old.index.isin(exact.index).all() or data.fingerprint(exact)!=data.fingerprint(current):
+        return {"status":"waiting","reason":f"{market.source} requests disagree or omit history; frozen evidence unchanged"},bars
     if matches(exact):
         # The old source has returned exactly the verified prefix again.
         if row["status"]=="paused_integrity":
+            if not capacity_available(db,row,market):
+                return {"status":"waiting","reason":"PAPER capacity reserved for existing active observations"},bars
             prior=json.loads(row["result"] or "{}")
             prior["revision_recovery"]={"status":"resumed","checked_at":now.isoformat()}
             db.execute("UPDATE paper SET status='active',result=? WHERE sequence=?", (research.canonical(prior),row["sequence"]))
@@ -124,9 +153,10 @@ def recover(db, asset, market, bars, now):
     # The long history is used only for fresh qualification, not old evidence.
     if len(bars)<600:
         return {"status":"waiting","reason":"insufficient history for fresh qualification"},bars
-    desired=research.target(bars,research.features(bars,[spec]),spec,365)
-    discovery=research.history_metrics(bars,desired,bars.index[200:-research.MIN_VALIDATION_BARS-4],row["cost"],365)
-    validation=research.history_metrics(bars,desired,bars.index[-research.MIN_VALIDATION_BARS:],row["cost"],365)
+    periods=252 if market.calendar else 365
+    desired=research.target(bars,research.features(bars,[spec]),spec,periods)
+    discovery=research.history_metrics(bars,desired,bars.index[200:-research.MIN_VALIDATION_BARS-4],row["cost"],periods)
+    validation=research.history_metrics(bars,desired,bars.index[-research.MIN_VALIDATION_BARS:],row["cost"],periods)
     validation["execution_audit"]=reference.audit_validation(bars,desired,row["cost"],validation)
     receipt=central_review(row,spec,bars,now,discovery,validation)
     if receipt is None:
@@ -136,7 +166,7 @@ def recover(db, asset, market, bars, now):
     prior=json.loads(row["result"] or "{}")
     evidence={"status":"recheck_rejected","changed_candles":changed,"checked_at":now.isoformat(),
               "old_origin_sha256":row["digest"],"old_observed_sha256":row["history_digest"],
-              "new_source_sha256":data.fingerprint(exact),"source":"coinbase",
+              "new_source_sha256":data.fingerprint(exact),"source":market.source,
               "discovery":discovery,"validation":validation,"superlab_receipt":receipt}
     failures=[label for label, passed in (("discovery",discovery["pass"]),("validation",validation["pass"]),
                                          ("execution_audit",validation["execution_audit"]["status"]=="matched")) if not passed]
@@ -146,13 +176,18 @@ def recover(db, asset, market, bars, now):
     if accepted:
         now=max(now,datetime.now(UTC)) if os.getenv("GITHUB_ACTIONS")=="true" else now
         start=max(now.date()+timedelta(days=1),bars.index[-1].date()+timedelta(days=1)).isoformat()
+        if market.calendar:
+            import exchange_calendars as xcals
+            start=xcals.get_calendar(market.calendar).date_to_session(start,direction="next").strftime("%Y-%m-%d")
         anchor=bars.iloc[-400:]; cutoff=str(anchor.index[-1].date())
         previous=db.execute("SELECT count(*) FROM paper WHERE asset=? AND status='paused_integrity'",(asset,)).fetchone()[0]
-        if row["status"]=="paused_integrity":
-            from .paper_admission import CAPACITY
-            active=db.execute("SELECT count(*) FROM paper WHERE status='active' AND asset LIKE 'CRYPTO:%'").fetchone()[0]
-            if active>=CAPACITY["CRYPTO"]:
-                return {"status":"waiting","reason":"PAPER capacity reserved for existing active observations"},bars
+        if not capacity_available(db,row,market):
+            return {"status":"waiting","reason":"PAPER capacity reserved for existing active observations"},bars
+        if market.calendar:
+            # Apply the same repeated-instability limit as normal admission,
+            # including this newly confirmed incident if still active.
+            previous=db.execute("""SELECT count(*) FROM paper WHERE asset=?
+                AND status IN ('paused_integrity','revised_before_start')""",(asset,)).fetchone()[0]+(row["status"]=="active")
         if origin.get("revision_replaces") or previous>=2:
             evidence["status"]="recheck_rejected"
             evidence["reason"]="repeated_provider_revision_quarantine"
@@ -161,14 +196,14 @@ def recover(db, asset, market, bars, now):
             evidence.update(status="restarted",new_start=start)
     # Preserve the old status/evidence (including its original error) and never
     # overwrite price hashes, observed returns, cursor or archived candles.
-    result={**prior,"reason":"confirmed_coinbase_provider_revision","forward_validation_complete":False,
+    result={**prior,"reason":f"confirmed_{market.source}_provider_revision","forward_validation_complete":False,
             "last_verified_cursor":row["cursor"],"revision_recovery":evidence}
     db.execute("UPDATE paper SET status='paused_integrity',result=? WHERE sequence=?",
                (research.canonical(result),row["sequence"]))
     if accepted:
         new_origin={**origin,"revision_replaces":row["sequence"],"data_start":str(bars.index[0].date()),
                     "data_end":cutoff,"data_sha256":data.fingerprint(bars),
-                    "code":os.getenv("GITHUB_SHA","local"),"periods":365,
+                    "code":os.getenv("GITHUB_SHA","local"),"periods":periods,
                     "discovery":discovery,"validation":validation,"superlab_receipt":receipt,
                     "revision_recovery":evidence}
         inserted=db.execute("""INSERT INTO paper(asset,spec,cost,start,anchor,cutoff,digest,version,policy,origin,status)
