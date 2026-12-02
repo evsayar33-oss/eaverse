@@ -94,8 +94,15 @@ def restore(path):
 
 
 def save(path):
-    if not path.is_file() or path.stat().st_size > LIMIT:
-        raise ValueError("checkpoint missing or 768 MiB ledger limit reached")
+    if not path.is_file():
+        raise ValueError("checkpoint missing")
+    # Reclaim capacity before enforcing the existing hard limit. The codec
+    # proves the byte-exact logical payloads and keeps frozen executors intact.
+    from . import storage_codec
+    proof=storage_codec.compact(path)
+    print("CHECKPOINT_STORAGE "+json.dumps(proof,sort_keys=True),flush=True)
+    if path.stat().st_size > LIMIT:
+        raise ValueError("768 MiB ledger limit reached after lossless compaction")
     items = assets()
     generation = int(NAME.fullmatch(items[0]["name"]).group(1)) + 1 if items else 1
     with tempfile.TemporaryDirectory() as temp:

@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-from . import archive, checkpoint, combination_focus, combination_research, confluence_research, mechanism_research, short_history, positive_forward, conditional_paper, coverage, foundry, indicator_research, paper_admission, research as research_engine
+from . import storage_codec, archive, checkpoint, combination_focus, combination_research, confluence_research, mechanism_research, short_history, positive_forward, conditional_paper, coverage, foundry, indicator_research, paper_admission, research as research_engine
 from .delivery import gh
 
 
@@ -58,7 +58,7 @@ def projection(db_path, report, run_url):
     assets = report.get("assets", {})
     entries = []
     with sqlite3.connect(f"{Path(db_path).resolve().as_uri()}?mode=ro", uri=True) as db:
-        db.row_factory = sqlite3.Row
+        db.row_factory = storage_codec.row_factory
         research = {
             "total_trials": db.execute("SELECT COUNT(*) FROM attempts WHERE version NOT LIKE 'coverage-%'").fetchone()[0],
             "coverage_debt_trials": db.execute("SELECT COUNT(*) FROM attempts WHERE version=?", (coverage.VERSION,)).fetchone()[0],
