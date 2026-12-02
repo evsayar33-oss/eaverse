@@ -49,3 +49,44 @@ class CapacityTests(unittest.TestCase):
             with patch.object(C,"assets",return_value=[asset]),patch.object(C,"gh",side_effect=download),patch.object(C,"repository",return_value="test/repo"),patch.object(C.shutil,"disk_usage",return_value=room):
                 C.restore(target)
             self.assertEqual(target.read_bytes(),source.read_bytes())
+
+    def test_transfer_selects_smallest_lossless_encoding_on_copy(self):
+        import json,sqlite3
+        from eaverse import storage_codec as codec
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"db.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE direction_checks(asset TEXT,id TEXT,snapshot TEXT,result TEXT,PRIMARY KEY(asset,id))")
+                for i in range(100):
+                    data=json.dumps({"shared":("research-detail-"*2000),"id":i})
+                    db.execute("INSERT INTO direction_checks VALUES(?,?,?,?)",("BTC",str(i),"now",data))
+            codec.compact(source,vacuum_threshold=0)
+            before=C.file_digest(source)
+            with sqlite3.connect(source) as db:
+                logical=codec.digest(db,"direction_checks","result","asset,id")
+            count,estimate=codec.expansion_estimate(source)
+            self.assertEqual(count,100)
+            self.assertGreater(estimate,source.stat().st_size)
+            target=root/"transfer";target.mkdir()
+            with patch.object(C.shutil,"disk_usage",return_value=Usage(14*G,4*G,10*G)):
+                chosen=C.smallest_archive(source,target)
+            self.assertEqual(C.file_digest(source),before)
+            restored=root/"restored.sqlite"
+            restored.write_bytes(gzip.decompress(chosen.read_bytes()))
+            with sqlite3.connect(restored) as db:
+                self.assertEqual(codec.digest(db,"direction_checks","result","asset,id"),logical)
+            self.assertEqual(chosen.stat().st_size,min(f.stat().st_size for f in target.glob("state-*")))
+
+    def test_transfer_skips_optional_copy_without_disk_headroom(self):
+        import sqlite3
+        from eaverse import storage_codec as codec
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"db.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE direction_checks(asset TEXT,id TEXT,snapshot TEXT,result TEXT,PRIMARY KEY(asset,id))")
+                db.execute("INSERT INTO direction_checks VALUES('BTC','id','now',?)",("a"*4096,))
+            codec.compact(source,vacuum_threshold=0)
+            target=root/"transfer";target.mkdir()
+            with patch.object(C,"disk_capacity",return_value={"max_archive_bytes":1024**2,"free_bytes":2,"reserve_bytes":1}):
+                chosen=C.smallest_archive(source,target)
+            self.assertEqual(chosen.name,"state-packed")

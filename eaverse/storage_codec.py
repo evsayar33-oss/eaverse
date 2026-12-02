@@ -134,6 +134,34 @@ def compact(path: Path, *, expand=False, vacuum_threshold=8*MIB):
     return result
 
 
+def expansion_estimate(path):
+    """Estimate the scratch copies needed for canonical TEXT archive export.
+
+    Read only codec headers and SQLite lengths. This estimate is not a
+    validation receipt; compact(expand=True) verifies every logical payload.
+    """
+    path=Path(path)
+    count=delta=0
+    with sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True) as db:
+        names={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        for table,column,_ in TARGETS:
+            if table not in names:
+                continue
+            for header,stored in db.execute(
+                    f"SELECT substr({column},1,?), length({column}) FROM {table} WHERE typeof({column})='blob'",
+                    (len(MAGIC)+4,)):
+                if not header.startswith(MAGIC):
+                    continue
+                if len(header)!=len(MAGIC)+4:
+                    raise ValueError("truncated stored codec header")
+                logical=struct.unpack(">I",header[len(MAGIC):])[0]
+                if logical>MAX_PAYLOAD:
+                    raise ValueError("invalid stored payload length")
+                count+=1
+                delta+=max(0,logical-stored)
+    # Include page-allocation slack as a scratch safety margin, not a byte cap.
+    return count,(path.stat().st_size+delta)*11//10
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db",type=Path,default=Path("runtime/research.sqlite"))
