@@ -320,4 +320,5 @@ def summary(db):
     return {"historical_positive_by_engine":positives,"candidate_counts":counts,"active_by_market":active,"capacity_by_market":CAPACITY,
             "paused_integrity":db.execute("SELECT count(*) FROM paper WHERE status='paused_integrity'").fetchone()[0],
             "coinbase_recovery_pending":len(paper_recovery.pending_assets(db)),
+            "equity_recovery_pending":sum(len(paper_recovery.pending_assets(db,name)) for name in ("US","BIST")),
             "candidates":rows,"total_candidates":sum(counts.values()),"live_allowed":False}

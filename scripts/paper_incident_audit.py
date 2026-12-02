@@ -26,13 +26,24 @@ def main():
     active=[{"sequence":x["sequence"],"asset":x["asset"],"error":x.get("data_error"),"cursor":x.get("cursor"),
              "source":x.get("origin",{}).get("source"),"bars":(x.get("progress") or {}).get("bars",0)}
             for x in obj.get("entries",[]) if x.get("status")=="active" and x.get("data_paused")]
+    # Report the latest core PAPER quarantine separately from active holds
+    # and historical superseded records; zero active holds is not recovery.
+    core_latest={}
+    for entry in obj.get("entries",[]):
+        asset=entry["asset"]
+        if asset not in core_latest or entry["sequence"]>core_latest[asset]["sequence"]:
+            core_latest[asset]=entry
+    core_paused=[{"asset":x["asset"],"sequence":x["sequence"],"cursor":x.get("cursor"),
+                  "error":x.get("data_error"),"recovery":(x.get("result") or {}).get("revision_recovery",{}).get("status")}
+                 for x in core_latest.values() if x.get("status")=="paused_integrity"]
     paused=[{"asset":x["asset"],"engine":x.get("engine"),"id":x.get("id"),"reason":x.get("reason"),
              "observed_bars":x.get("observed_bars"),"source":x.get("source")}
             for x in native.get("records",[]) if x.get("status")=="conditional_paused"]
-    print("PANEL_AUDIT "+json.dumps({"published_at":obj.get("published_at"),"run_url":obj.get("run_url"),"active_issues":len(active),
+    print("PANEL_AUDIT "+json.dumps({"published_at":obj.get("published_at"),"run_url":obj.get("run_url"),"active_issues":len(active),"core_latest_quarantined":len(core_paused),
         "conditional_paused":native.get("counts",{}).get("conditional_paused",0),
         "paused_records":len(paused),"paused_reasons":collections.Counter(x["reason"] for x in paused)},ensure_ascii=False))
     for x in active: print("ACTIVE_ISSUE "+json.dumps(x,ensure_ascii=False))
+    for x in core_paused: print("CORE_QUARANTINE "+json.dumps(x,ensure_ascii=False))
     print("RECOVERY_OUTCOMES "+json.dumps(native.get("recovery_status_counts",{}),ensure_ascii=False))
     print("INCIDENT_OUTCOMES "+json.dumps(native.get("incident_recovery_outcomes",[]),ensure_ascii=False))
     grouped=collections.Counter((x["asset"],x["engine"],x["reason"],x["observed_bars"],x["source"]) for x in paused)
