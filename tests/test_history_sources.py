@@ -302,5 +302,56 @@ class HistorySourcesTests(unittest.TestCase):
         legacy.assert_not_called()
 
 
+class UsRecoveryTests(unittest.TestCase):
+    def fixture(self):
+        market = data.MARKETS[1]
+        cal = hs.equity_calendar(market.calendar, NOW.date())
+        completed = cal.sessions[cal.schedule["close"] <= pd.Timestamp(NOW-timedelta(minutes=90))]
+        bars = pd.DataFrame({"open":10., "high":11., "low":9., "close":10.5, "volume":100.},
+                            index=completed[-1000:])
+        return market,bars
+
+    def test_locked_yahoo_cache_retries_exact_request(self):
+        import sqlite3
+        from unittest.mock import Mock
+        ticker = Mock()
+        ticker.history.side_effect = [sqlite3.OperationalError("database is locked"), "native"]
+        with patch.object(hs.time,"sleep") as pause:
+            self.assertEqual(hs.yahoo_daily_history(ticker,start="2020-01-01"),"native")
+        self.assertEqual(ticker.history.call_count,2)
+        self.assertEqual(ticker.history.call_args_list[0],ticker.history.call_args_list[1])
+        pause.assert_called_once_with(1)
+        ticker.history.side_effect = sqlite3.OperationalError("disk I/O error")
+        with self.assertRaisesRegex(sqlite3.OperationalError,"disk I/O"):
+            hs.yahoo_daily_history(ticker,start="2020-01-01")
+
+    def test_us_invalid_old_low_excludes_only_prefix(self):
+        market,good = self.fixture()
+        damaged=good.copy()
+        damaged.iloc[10,2]=12.
+        with patch("yfinance.Ticker") as ticker:
+            ticker.return_value.history.return_value=damaged
+            result=hs.load(market,"AUGP",NOW)
+        pd.testing.assert_frame_equal(result,good.iloc[11:],check_freq=False)
+        self.assertEqual(result.attrs["excluded_history_through"],str(good.index[10].date()))
+
+    def test_us_latest_missing_recovers_exact_native_candle(self):
+        market,good=self.fixture()
+        with patch("yfinance.Ticker") as ticker:
+            ticker.return_value.history.side_effect=[good.iloc[:-1],good.iloc[[-1]]]
+            result=hs.load(market,"AMDL",NOW)
+        pd.testing.assert_frame_equal(result,good,check_freq=False)
+        self.assertTrue(result.attrs["latest_daily_refetched"])
+
+    def test_us_invalid_latest_conflict_never_bypasses_integrity(self):
+        market,good=self.fixture()
+        damaged=good.copy();damaged.iloc[-1,2]=12.
+        with patch("yfinance.Ticker") as ticker, patch.object(data,"load") as legacy:
+            ticker.return_value.history.side_effect=[damaged,good.iloc[[-1]]]
+            with self.assertRaisesRegex(hs.EquityHistoryError,"conflicts"):
+                hs.load(market,"AUGP",NOW)
+            legacy.assert_not_called()
+
+
 if __name__=="__main__":
     unittest.main()

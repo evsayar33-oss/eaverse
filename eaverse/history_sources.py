@@ -288,7 +288,11 @@ def equity_calendar(name,today):
     return xcals.get_calendar(name,start=EQUITY_START,end=(today+timedelta(days=2)).isoformat())
 
 
-class BistHistoryError(ValueError):
+class EquityHistoryError(ValueError):
+    """Source integrity error: a legacy fetch must not bypass the hold."""
+
+
+class BistHistoryError(EquityHistoryError):
     """Invalid or incomplete BIST data; do not hide it with a legacy retry."""
 
 
@@ -361,6 +365,22 @@ def exact_daily_candidate(raw,bars,latest,*,overlap_required=False):
     return corrected.loc[[latest]]
 
 
+def yahoo_daily_history(ticker, **opts):
+    """Retry a transient Yahoo client cache lock without changing the source.
+
+    This includes sqlite3 and peewee OperationalError; do not retry an
+    unrelated DB exception, a conflicting price, or validation failures.
+    """
+    for attempt in range(3):
+        try:
+            return ticker.history(**opts)
+        except Exception as exc:
+            if (exc.__class__.__name__ != "OperationalError"
+                    or "database is locked" not in str(exc).lower() or attempt == 2):
+                raise
+            time.sleep(2 ** attempt)
+
+
 def recover_bist_daily(ticker,bars,latest,end):
     # Same Yahoo ticker, daily interval and adjustment convention. A narrow
     # one-session response can be empty, while a wider request can be valid.
@@ -373,7 +393,7 @@ def recover_bist_daily(ticker,bars,latest,end):
     errors=[]
     for opts,overlap,label in attempts:
         try:
-            raw=ticker.history(**opts,interval="1d",auto_adjust=True,actions=False,timeout=15)
+            raw=yahoo_daily_history(ticker,**opts,interval="1d",auto_adjust=True,actions=False,timeout=15)
             return exact_daily_candidate(raw,bars,latest,overlap_required=overlap),label
         except BistHistoryError:
             # Contradictory actual prices cannot be cherry-picked away.
@@ -431,14 +451,10 @@ def equities_long(symbol,market,now,*,start=EQUITY_START,minimum=600):
     # for an unfinished bar. Other markets retain the existing request.
     end=((completed[-1].date() if market.name=="BIST" else now.date())+timedelta(days=1)).isoformat()
     ticker=yf.Ticker(symbol)
-    raw=ticker.history(start=start,end=end,interval="1d",auto_adjust=True,actions=False,timeout=15)
+    raw=yahoo_daily_history(ticker,start=start,end=end,interval="1d",auto_adjust=True,actions=False,timeout=15)
     if raw.empty:
         raise ValueError("Yahoo returned no completed history")
-    if market.name=="BIST":
-        bars=equity_frame(raw)
-    else:
-        bars=raw.rename(columns=str.lower)[data.COLUMNS].copy()
-        bars.index=bars.index.tz_localize(None).normalize()
+    bars=equity_frame(raw)
     bars=bars.loc[(bars.index>=completed[0])&(bars.index<=completed[-1])]
     if bars.empty:
         raise ValueError("Yahoo returned no completed history")
@@ -446,15 +462,33 @@ def equities_long(symbol,market,now,*,start=EQUITY_START,minimum=600):
         result=bist_completed_history(ticker,bars,completed,end,minimum=minimum)
         status=result.attrs["history_status"]
     else:
-        # A listing starts at its first observed bar; never manufacture pre-IPO prices.
+        # Treat older malformed US rows like actual gaps: retain only a
+        # validated contiguous suffix. Never modify values or skip an anomaly
+        # inside a PAPER origin (that frozen fingerprint is checked separately).
+        latest=completed[-1]
+        refetched=None
+        if latest not in bars.index or invalid_equity_rows(bars.loc[[latest]]).iloc[0]:
+            try:
+                corrected,refetched=recover_bist_daily(ticker,bars,latest,end)
+                bars=pd.concat([bars.drop(index=latest,errors="ignore"),corrected]).sort_index()
+            except Exception as exc:
+                raise EquityHistoryError(f"US latest completed session {latest.date()} unavailable: {type(exc).__name__}: {exc}") from exc
         expected=completed[completed>=bars.index[0]]
         status="provider_history_boundary"
         gaps=expected.difference(bars.index)
-        if len(gaps) and (expected>gaps[-1]).sum()>=minimum:
-            expected=expected[expected>gaps[-1]]
-            bars=bars.loc[expected[0]:]
-            status="truncated_gap"
+        anomalies=gaps.union(bars.index.difference(expected)).union(bars.index[invalid_equity_rows(bars)])
+        if len(anomalies):
+            cutoff=anomalies[-1]
+            expected=expected[expected>cutoff]
+            if len(expected)<minimum:
+                raise EquityHistoryError(f"US history integrity: {len(expected)} contiguous completed sessions after {cutoff.date()} ({minimum} required)")
+            bars=bars.loc[bars.index>cutoff]
+            status="truncated_history_integrity"
         result=validated_history(bars,expected,minimum)
+        if refetched:
+            status+=":"+refetched
+        result.attrs.update(latest_daily_refetched=bool(refetched),
+                            excluded_history_through=str(anomalies[-1].date()) if len(anomalies) else None)
     result.attrs.update(history_status=status,requested_start=start,
                         history_from=str(result.index[0].date()),history_through=str(result.index[-1].date()),
                         history_bars=len(result))
@@ -485,6 +519,8 @@ def load(market,symbol,now,*,minimum=600):
             return result
     try:
         return coinbase_long(symbol,now,**opts) if market.source=="coinbase" else equities_long(symbol,market,now,**opts)
+    except EquityHistoryError:
+        raise
     except (OSError,ValueError,TypeError,KeyError,RuntimeError) as exc:
         # Same-source legacy fallback only, separately labelled. Frozen PAPER
         # data remains anchored to its original source and checksum.
