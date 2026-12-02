@@ -3,7 +3,7 @@ name: Autonomous research
 on:
   push:
     branches: [main]
-    paths: [".github/bootstrap-research", "eaverse/storage_codec.py"]
+    paths: [".github/bootstrap-research", "eaverse/storage_codec.py", "eaverse/checkpoint.py"]
   schedule:
     - cron: '43 * * * *'
   workflow_dispatch:

@@ -20,7 +20,43 @@ from .delivery import gh
 
 TAG = "research-state-v1"
 NAME = re.compile(r"state-([0-9]{20})-([0-9a-f]{64})\.sqlite\.gz")
-LIMIT = 768 * 1024 * 1024
+GIB = 1024 ** 3
+# GitHub release assets must be strictly smaller than 2 GiB.
+RELEASE_ASSET_LIMIT = 2 * GIB
+
+
+def disk_capacity(path: Path, *, current_bytes=None):
+    """Measure physical workspace capacity, not a fixed database-size quota.
+
+    SQLite VACUUM may require twice the database size in additional free
+    disk; reserve three copies in total plus at least 1 GiB or 10% of the
+    volume for the installed tools, downloads and other runner work.
+    """
+    path=Path(path)
+    parent=path.parent
+    while not parent.exists():
+        parent=parent.parent
+    usage=shutil.disk_usage(parent)
+    existing=(path.stat().st_size if path.is_file() else 0) if current_bytes is None else current_bytes
+    reserve=max(GIB,usage.total//10)
+    remaining=max(0,usage.free-reserve)
+    return dict(total_bytes=usage.total,free_bytes=usage.free,reserve_bytes=reserve,
+                ledger_bytes=existing,max_working_ledger_bytes=max(0,(usage.free+existing-reserve)//3),
+                max_archive_bytes=min(RELEASE_ASSET_LIMIT-1,remaining))
+
+
+class BoundedArchive:
+    """Stop compressed output before device reserve / release limit is crossed."""
+    def __init__(self, stream, limit):
+        self.stream,self.limit=stream,limit
+    def write(self, data):
+        if self.stream.tell()+len(data)>self.limit:
+            raise OSError("compressed checkpoint exceeds measured disk or GitHub asset capacity")
+        return self.stream.write(data)
+    def tell(self):
+        return self.stream.tell()
+    def flush(self):
+        return self.stream.flush()
 
 
 def file_digest(path):
@@ -77,15 +113,20 @@ def restore(path):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=path.parent) as temp:
         archive = Path(temp) / newest
+        before=disk_capacity(path)
+        if items[0].get("size",0)>before["max_archive_bytes"]:
+            raise OSError("checkpoint archive exceeds measured available disk or GitHub asset capacity")
         gh("release", "download", TAG, "-R", repository(), "--pattern", newest, "--dir", temp)
         expected = NAME.fullmatch(newest).group(2)
-        if archive.stat().st_size > LIMIT or file_digest(archive) != expected:
+        if archive.stat().st_size >= RELEASE_ASSET_LIMIT or file_digest(archive) != expected:
             raise ValueError("checkpoint size or hash mismatch")
+        capacity=disk_capacity(path)
+        print("CHECKPOINT_CAPACITY "+json.dumps(capacity,sort_keys=True),flush=True)
         db_path = Path(temp) / "restored.sqlite"
         with gzip.open(archive, "rb") as compressed, db_path.open("wb") as out:
             while block := compressed.read(1024 * 1024):
-                if out.tell() + len(block) > LIMIT:
-                    raise ValueError("checkpoint exceeds the uncompressed size limit")
+                if out.tell() + len(block) > capacity["max_working_ledger_bytes"]:
+                    raise ValueError("checkpoint exceeds measured safe working capacity")
                 out.write(block)
         with sqlite3.connect(db_path) as db:
             if db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
@@ -96,19 +137,26 @@ def restore(path):
 def save(path):
     if not path.is_file():
         raise ValueError("checkpoint missing")
-    # Reclaim capacity before enforcing the existing hard limit. The codec
+    # Reclaim capacity before uploading within physical storage limits. The codec
     # proves the byte-exact logical payloads and keeps frozen executors intact.
     from . import storage_codec
-    proof=storage_codec.compact(path)
-    print("CHECKPOINT_STORAGE "+json.dumps(proof,sort_keys=True),flush=True)
-    if path.stat().st_size > LIMIT:
-        raise ValueError("768 MiB ledger limit reached after lossless compaction")
+    capacity=disk_capacity(path)
+    # Publication of already observed evidence takes priority over optional
+    # compaction under severe disk pressure. Never discard an observed row.
+    if capacity["ledger_bytes"]<=capacity["max_working_ledger_bytes"]:
+        proof=storage_codec.compact(path)
+        print("CHECKPOINT_STORAGE "+json.dumps(proof,sort_keys=True),flush=True)
+    else:
+        print("::warning::CHECKPOINT_STORAGE pressure; preserve existing ledger without optional VACUUM",flush=True)
+    capacity=disk_capacity(path)
+    print("CHECKPOINT_CAPACITY "+json.dumps(capacity,sort_keys=True),flush=True)
     items = assets()
     generation = int(NAME.fullmatch(items[0]["name"]).group(1)) + 1 if items else 1
-    with tempfile.TemporaryDirectory() as temp:
+    with tempfile.TemporaryDirectory(dir=path.parent) as temp:
         archive = Path(temp) / "state"
         with path.open("rb") as source, archive.open("wb") as target:
-            with gzip.GzipFile(fileobj=target, mode="wb", mtime=0, filename="") as compressed:
+            bounded=BoundedArchive(target,capacity["max_archive_bytes"])
+            with gzip.GzipFile(fileobj=bounded, mode="wb", mtime=0, filename="") as compressed:
                 shutil.copyfileobj(source, compressed)
         sha = file_digest(archive)
         if items and NAME.fullmatch(items[0]["name"]).group(2) == sha:
