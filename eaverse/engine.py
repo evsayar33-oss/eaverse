@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import indicator_scheduler, coverage_forward, paper_recovery
+from . import indicator_scheduler, coverage_forward, paper_recovery, storage_codec
 from . import capacity_policy, cohort, combination_focus, combination_research, confluence_research, conditional_paper, coverage, cross_asset_research, lead_lag_research, data, events, foundry, history_sources, indicator_research, mechanism_research, short_history, positive_forward, model_research, paper_admission, paper_archive, qualification, reference, research, universe
 
 
@@ -89,7 +89,7 @@ def connect(path):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path)
-    db.row_factory = sqlite3.Row
+    db.row_factory = storage_codec.row_factory
     db.executescript(SCHEMA)
     db.executescript(paper_admission.SCHEMA)
     db.executescript(conditional_paper.SCHEMA)
