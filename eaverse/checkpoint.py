@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import gzip
 import hashlib
 import json
@@ -134,6 +135,64 @@ def restore(path):
         db_path.replace(path)
 
 
+def gzip_archive(source,target,limit):
+    try:
+        with source.open("rb") as src,target.open("wb") as raw:
+            bounded=BoundedArchive(raw,limit)
+            with gzip.GzipFile(fileobj=bounded,mode="wb",mtime=0,filename="") as out:
+                shutil.copyfileobj(src,out)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+
+
+def smallest_archive(path,temp):
+    """Keep packed working ledger, but measure both safe transfer encodings.
+
+    Per-record compression can reduce SQLite allocation yet weaken outer gzip
+    cross-record compression. Export a verified legacy TEXT copy if there is
+    enough actual scratch for the copy and VACUUM. Never alter the working DB.
+    The chosen archive retains the exact same logical rows and release format.
+    """
+    from . import storage_codec
+    temp=Path(temp)
+    packed=temp/"state-packed"
+    canonical=temp/"state-canonical"
+    copy=temp/"canonical.sqlite"
+    error=None
+    sizes={}
+    try:
+        gzip_archive(path,packed,disk_capacity(path)["max_archive_bytes"])
+        sizes["packed"]=packed.stat().st_size
+    except OSError as exc:
+        error=exc
+    try:
+        count,estimated=storage_codec.expansion_estimate(path)
+        capacity=disk_capacity(path)
+        # One expanded copy plus SQLite's two additional VACUUM copies.
+        if count and capacity["free_bytes"]-capacity["reserve_bytes"]>=3*estimated:
+            with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True)) as src,closing(sqlite3.connect(copy)) as dst:
+                src.backup(dst)
+            proof=storage_codec.compact(copy,expand=True,vacuum_threshold=0)
+            if sum(v["changed"] for v in proof["tables"].values())!=count:
+                raise ValueError("canonical archive expansion count mismatch")
+            gzip_archive(copy,canonical,disk_capacity(path)["max_archive_bytes"])
+            sizes["canonical"]=canonical.stat().st_size
+        elif count:
+            print("::notice::Canonical archive comparison skipped: insufficient measured scratch capacity",flush=True)
+    except (OSError,ValueError,sqlite3.Error) as exc:
+        print(f"::warning::Canonical archive unavailable; retaining verified packed candidate: {type(exc).__name__}",flush=True)
+        error=error or exc
+    finally:
+        copy.unlink(missing_ok=True)
+    if not sizes:
+        raise RuntimeError("no checkpoint archive fits measured capacity") from error
+    selected=min(sizes,key=sizes.get)
+    result=(packed if selected=="packed" else canonical)
+    print("CHECKPOINT_ARCHIVE "+json.dumps(dict(candidates_bytes=sizes,selected=selected,
+                                                archive_bytes=sizes[selected]),sort_keys=True),flush=True)
+    return result
+
 def save(path):
     if not path.is_file():
         raise ValueError("checkpoint missing")
@@ -153,11 +212,7 @@ def save(path):
     items = assets()
     generation = int(NAME.fullmatch(items[0]["name"]).group(1)) + 1 if items else 1
     with tempfile.TemporaryDirectory(dir=path.parent) as temp:
-        archive = Path(temp) / "state"
-        with path.open("rb") as source, archive.open("wb") as target:
-            bounded=BoundedArchive(target,capacity["max_archive_bytes"])
-            with gzip.GzipFile(fileobj=bounded, mode="wb", mtime=0, filename="") as compressed:
-                shutil.copyfileobj(source, compressed)
+        archive = smallest_archive(path,Path(temp))
         sha = file_digest(archive)
         if items and NAME.fullmatch(items[0]["name"]).group(2) == sha:
             return
