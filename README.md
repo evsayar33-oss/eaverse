@@ -116,3 +116,10 @@ Streamlit'in üst menüsünde **Koşullu PAPER** tüm yayımlanmış aktif koşu
 - Birden çok tamamlanmış gözlemi olan Coinbase PAPER kaydında fiyat geçmişi değişirse, mevcut uzun geçmiş ile farklı 90 günlük sayfalama kullanan tam sabit aralık karşılaştırılır. Eksik mum, tutarsızlık veya doğrulanamayan arşiv varsa PAPER ilerlemez.
 - Sağlayıcının revizyonu iki istekte tutarlıysa eski epoch, cursor, orijinal SHA ve gözlem sonuçları mühürlenir. Aynı hipotez yeni tarihsel keşif/validasyon bloklarında, sabit maliyet, üç kronolojik bölüm, sermaye/toparlanma ve bağımsız yürütme kontrolünde yeniden sınanır; Superlab araştırma sözleşmesi yeniden çalışır. Başarılıysa yeni PAPER yalnız gelecekteki açılıştan, sıfır gözlemle başlar. Başarısızsa ret nedeni ve eski performans korunur. Arka arkaya revizyonlar yeniden başlatma kotasını tüketir.
 - Panel, eski revizyon kayıtlarının sonucunu ve henüz kurtarılamayan PAPER kayıtlarını ayrı gösterir. Eski sekiz bar (veya herhangi bir ölçülmüş dönem) yeni döneme aktarılmaz. Alternatif borsanın fiyatları Coinbase'in yerine kullanılmaz.
+
+
+## Araştırma kapsamı — ortak Superlab kontrolü
+
+- [Native research Actions](../../actions/workflows/native_strategy_research.yml): `research_scope.json` teknik, temel/olay, hesaplama, yön, işlem, sentez, bağımsız doğrulama ve kapasite boyutlarını ayırır. `IMPLEMENTATION_PRESENT_NOT_TEST_PROOF` gerçek test sonucu değildir.
+- Yerel veri yalnız kendi repo iş akışında; tek gerçek kaynak, sınırlı iş paketleri, mevcut guardian arşivi. PAPER ve LIVE onayından bağımsız.
+- Mevcut kapsam motorları kendi katalog ve ileri kanıt kapılarıyla çalışmaya devam eder.

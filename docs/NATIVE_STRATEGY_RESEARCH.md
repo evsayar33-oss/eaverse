@@ -17,7 +17,7 @@ zincirinde tutulur. Günlük cron ve manuel Actions çalıştırması ayrıca
 JSON/Markdown raporu ve yalnız tasarım amaçlı hipotez kuyruğu üretir.
 
 Kullanılan araştırma motoru: `evsayar33-oss/quant_superlab` pinned
-`b5ca02a12d58730ac29b84badef8601b898540fe`.
+`ff91e98054ff9979cba9797584c46c0f90d56b8f`.
 Bu kod yalnız çalıştıran repo içinde çalışır; diğer repoya veri göndermez.
 
 Özgün mantığı bozmamak için kombinasyonlar yalnız bu repo için
@@ -31,3 +31,8 @@ Bunları geçmeden otomatik PAPER/LIVE terfisi yasaktır.
 GitHub Actions → *Native data-first strategy research (NO ORDERS)* →
 *Run workflow* ile manuel başlatılabilir. Araştırma defteri ve kanıt
 branch'i, mevcut üretim dalı ve eski PAPER kanıt dallarından bağımsızdır.
+
+
+## Ortak kapsam ve kaynak politikası
+
+`research_scope.json` içinde 8 boyutun yerel uygulama parmak izi bulunur. Kodun varlığı tamamlanmış deney veya ACCEPT değildir. Ana strateji değişmez; eksik veya gözlenemeyen boyut açık kalır.
