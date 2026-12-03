@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import indicator_scheduler, coverage_forward, paper_recovery, storage_codec
+from . import indicator_scheduler, coverage_forward, coverage_sources, paper_recovery, storage_codec
 from . import capacity_policy, cohort, combination_focus, combination_research, confluence_research, conditional_paper, coverage, cross_asset_research, lead_lag_research, data, events, foundry, history_sources, indicator_research, mechanism_research, short_history, positive_forward, model_research, paper_admission, paper_archive, qualification, reference, research, universe
 
 
@@ -375,11 +375,12 @@ def fetch_bars(market, symbol, now):
         return None, f"{type(exc).__name__}: {exc}"[:300]
 
 
-def process_native_backlog(db,market_names,aligned_panel,aligned_markets,dates,cutoffs,now,seconds=conditional_paper.BACKLOG_SECONDS,*,short_panel=None,short_markets=None):
+def process_native_backlog(db,market_names,aligned_panel,aligned_markets,dates,cutoffs,now,seconds=conditional_paper.BACKLOG_SECONDS,*,short_panel=None,short_markets=None,source_failures=()):
     """Separate data-only lane; one download per asset for all candidate strategies."""
     started=time.monotonic()
     short_panel={} if short_panel is None else short_panel
     short_markets={} if short_markets is None else short_markets
+    source_failures=set(source_failures)
     fetch_deadline=started+seconds/3
     markets={m.name:m for m in data.MARKETS if m.name in market_names}
     queues=[]
@@ -416,6 +417,7 @@ def process_native_backlog(db,market_names,aligned_panel,aligned_markets,dates,c
                 conditional_paper.observe_unavailable(db,asset,error,now)
                 short_history.note_unavailable(db,asset,error,now)
                 positive_forward.note_unavailable(db,asset,error,now)
+                source_failures.add(asset)
                 failed+=1
             else:
                 short_history.observe(db,asset,m,bars,now)
@@ -438,8 +440,11 @@ def process_native_backlog(db,market_names,aligned_panel,aligned_markets,dates,c
                   dates,cutoffs,now,seconds=max(1,seconds-(time.monotonic()-started)))
     db.execute("SAVEPOINT independent_catalog_cycle")
     try:
-        coverage_result=coverage_forward.run(db,{**aligned_panel,**short_panel},{**aligned_markets,**short_markets},
+        forward_panel={**aligned_panel,**short_panel}
+        source_wait=coverage_sources.sync(db,source_failures,forward_panel,now)
+        coverage_result=coverage_forward.run(db,forward_panel,{**aligned_markets,**short_markets},
                        dates,cutoffs,now,seconds=25)
+        coverage_result['source_wait']=source_wait
     except Exception as exc:
         db.execute("ROLLBACK TO independent_catalog_cycle")
         coverage_result={"status":"error","error":f"{type(exc).__name__}: {exc}"[:220]}
@@ -563,6 +568,7 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
     aligned_markets = {}
     short_panel = {}
     short_markets = {}
+    source_failures = set()
     # Interleave providers and give active PAPER rows the first slots on their market.
     scheduled = []
     while queues:
@@ -610,6 +616,8 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
             prices = list(executor.map(lambda item: fetch_bars(*item, now), batch))
         for (market, symbol), (bars, failure) in zip(batch, prices):
             asset = f"{market.name}:{symbol}"
+            if failure:
+                source_failures.add(asset)
             tracked = db.execute("SELECT 1 FROM paper WHERE asset=? AND status='active'", (asset,)).fetchone()
             recovery_row = paper_recovery.candidate(db,asset)
             recovery_pending = recovery_row is not None and json.loads(recovery_row["origin"]).get("source")==market.source
@@ -888,7 +896,7 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
                 db.execute("RELEASE native_archive")
         db.execute("SAVEPOINT conditional_native_cycle")
         try:
-            native_result=process_native_backlog(db,market_names,aligned_panel,aligned_markets,event_dates,calendar_cutoffs,now,short_panel=short_panel,short_markets=short_markets)
+            native_result=process_native_backlog(db,market_names,aligned_panel,aligned_markets,event_dates,calendar_cutoffs,now,short_panel=short_panel,short_markets=short_markets,source_failures=source_failures)
         except Exception as exc:
             db.execute("ROLLBACK TO conditional_native_cycle")
             native_result={"status":"error","error":str(exc)[:220],"checked_this_run":0}
