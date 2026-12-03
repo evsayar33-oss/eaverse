@@ -1,3 +1,4 @@
+import gzip
 import importlib.util
 import json
 from pathlib import Path
@@ -33,6 +34,16 @@ class GuardianTests(unittest.TestCase):
             api.assert_not_called()
             guardian.repair_inactivity('a/b', workflows, True)
             api.assert_called_once_with('repos/a/b/actions/workflows/2/enable', 'PUT')
+
+    def test_checkpoint_counts_members_and_reports_a_lower_bound(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / 'state.gz'
+            p.write_bytes(gzip.compress(b'1234') + gzip.compress(b'56789'))
+            self.assertEqual(guardian.measure_expanded_checkpoint(p, 20), (9, True))
+            self.assertEqual(guardian.measure_expanded_checkpoint(p, 7), (8, False))
+            p.write_bytes(b'wrong')
+            with self.assertRaises(gzip.BadGzipFile):
+                guardian.measure_expanded_checkpoint(p, 20)
 
     def test_artifacts_only_near_expiry(self):
         now = datetime.now(timezone.utc)
