@@ -7,6 +7,7 @@ Only disabled_inactivity workflows may be re-enabled. No trading commands.
 import argparse
 import base64
 import hashlib
+import gzip
 import json
 import os
 from pathlib import Path
@@ -85,6 +86,18 @@ def verify_copy(original, recovered, expected=None):
     if sha256(recovered) != digest:
         raise ValueError("Archive round-trip digest mismatch")
     return digest
+
+
+def measure_expanded_checkpoint(path, bound=4 * GIB):
+    """Return verified gzip bytes or a lower bound, never a modulo-32-bit value."""
+    total = 0
+    with gzip.open(path, 'rb') as stream:
+        while total <= bound:
+            data = stream.read(min(8 * MIB, bound - total + 1))
+            if not data:
+                return total, True
+            total += len(data)
+    return total, False
 
 
 def preserve_artifact(repo, artifact, head):
@@ -260,8 +273,6 @@ def audit(repo, apply=False, archive=True):
                 if checkpoints:
                     latest = checkpoints[-1]
                     metrics['checkpoint_compressed_bytes'] = latest['size']
-                    # This application's checkpoint writer creates a single gzip member,
-                    # with a strict 768 MiB original size cap, so ISIZE cannot wrap 4 GiB.
                     if latest['size'] <= 512 * MIB:
                         with tempfile.TemporaryDirectory() as temp:
                             gh('release', 'download', 'research-state-v1', '--repo', repo,
@@ -269,16 +280,17 @@ def audit(repo, apply=False, archive=True):
                             file = Path(temp) / latest['name']
                             if latest.get('digest') and latest['digest'] != 'sha256:' + sha256(file):
                                 raise ValueError('Checkpoint digest mismatch')
-                            with file.open('rb') as stream:
-                                if stream.read(2) != b'\x1f\x8b': raise ValueError('Invalid gzip checkpoint')
-                                stream.seek(-4, 2)
-                                metrics['checkpoint_uncompressed_bytes'] = int.from_bytes(stream.read(4), 'little')
+                            expanded, exact = measure_expanded_checkpoint(file)
+                            metric = ('checkpoint_uncompressed_bytes' if exact
+                                      else 'checkpoint_uncompressed_at_least_bytes')
+                            metrics[metric] = expanded
                     else:
-                        alerts.append('Checkpoint compressed size exceeds bounded audit download; inspect ledger')
+                        report['checkpoint_measurement'] = 'compressed_size_only'
     except Exception as exc:
         errors.append(f"release capacity: {type(exc).__name__}")
-    limits = {"repository_bytes": 700 * MIB, "artifact_bytes": 400 * MIB, "cache_bytes": 8 * GIB,
-              'checkpoint_uncompressed_bytes': 576 * MIB}
+    # The expanded archive is a trend, not the live SQLite workspace. The
+    # research runner separately enforces measured disk and asset headroom.
+    limits = {"repository_bytes": 700 * MIB, "artifact_bytes": 400 * MIB, "cache_bytes": 8 * GIB}
     report["operational_warning_budgets"] = limits
     alerts.extend(threshold_alerts(metrics, limits, previous, now))
     # Inspect every branch's tree without checking out or downloading data/history.
