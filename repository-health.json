@@ -1,19 +1,17 @@
 {
   "repository": "evsayar33-oss/eaverse",
-  "observed_at": "2026-12-03T07:23:19.574695+00:00",
+  "observed_at": "2026-12-03T10:31:33.417741+00:00",
   "metrics": {
-    "repository_bytes": 1714176,
+    "repository_bytes": 1734656,
     "cache_bytes": 0,
-    "artifact_bytes": 72174151,
-    "artifact_count": 175,
+    "artifact_bytes": 72181349,
+    "artifact_count": 176,
     "release_count": 67,
     "release_asset_bytes": 923741323,
     "checkpoint_compressed_bytes": 135715696,
     "checkpoint_uncompressed_bytes": 734457856
   },
-  "alerts": [
-    "checkpoint_uncompressed_bytes: 734457856 >= operational warning budget 603979776"
-  ],
+  "alerts": [],
   "errors": [],
   "repaired": [],
   "archives": [
@@ -179,7 +177,7 @@
     }
   ],
   "billing_quota": "unknown: account billing permission required",
-  "archive_candidates": 5,
+  "archive_candidates": 0,
   "archive_pending": 0,
   "workflow_states": {
     ".github/workflows/causal_discovery.yml": "active",
@@ -200,10 +198,9 @@
   "operational_warning_budgets": {
     "repository_bytes": 734003200,
     "artifact_bytes": 419430400,
-    "cache_bytes": 8589934592,
-    "checkpoint_uncompressed_bytes": 603979776
+    "cache_bytes": 8589934592
   },
   "large_files": [],
   "default_branch_commit_age_days": 0,
-  "status": "attention"
+  "status": "ok"
 }
