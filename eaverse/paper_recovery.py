@@ -1,8 +1,8 @@
-"""Requalify observed PAPER epochs after a confirmed provider revision.
+"""Requalify PAPER after a provider revision or a missing legacy archive.
 
-A changed provider history cannot be used to extend frozen PAPER evidence.
-The old record, cursor, progress and candle archive are retained. A fresh
-epoch must pass the normal historical and independent execution checks.
+A changed provider history cannot extend frozen PAPER evidence. A paused
+legacy equity with no archive can only start a separate future epoch; its
+original record stays frozen. Fresh epochs pass the usual execution checks.
 """
 from datetime import UTC, datetime, timedelta
 import json
@@ -124,9 +124,13 @@ def recover(db, asset, market, bars, now):
     old,source=paper_archive.read_prefix(db,row["sequence"])
     expected=(equity_sessions(market,row["anchor"],row["cursor"]) if market.calendar else
               pd.date_range(row["anchor"],row["cursor"],freq="D"))
-    if old is None or source!=market.source or not old.index.equals(expected) or not matches(old):
+    # A legacy, already-paused equity may have no archived chunks. A corrupt
+    # or partial archive is not the same case and must stay fail-closed.
+    missing_archive = (old is None and market.calendar and market.source=="yahoo"
+                       and row["status"]=="paused_integrity" and bool(row["history_digest"]))
+    if not missing_archive and (old is None or source!=market.source or not old.index.equals(expected) or not matches(old)):
         return {"status":"waiting","reason":"frozen archive unavailable or invalid"},bars
-    if current.empty:
+    if current.empty or (missing_archive and current.index[-1]<=pd.Timestamp(row["cursor"])):
         return {"status":"waiting","reason":"current source omits frozen window"},bars
     end=history_sources.closed_end(now)
     try:
@@ -134,10 +138,11 @@ def recover(db, asset, market, bars, now):
                if market.source=="yahoo" else exact_coinbase(asset.split(":",1)[1],row["anchor"],end))
     except (OSError,ValueError,TypeError,RuntimeError) as exc:
         return {"status":"waiting","reason":f"same-source recovery: {exc}"[:240]},bars
-    if not old.index.isin(exact.index).all() or data.fingerprint(exact)!=data.fingerprint(current):
+    prefix_index=expected if missing_archive else old.index
+    if not prefix_index.isin(exact.index).all() or data.fingerprint(exact)!=data.fingerprint(current):
         return {"status":"waiting","reason":f"{market.source} requests disagree or omit history; frozen evidence unchanged"},bars
-    if matches(exact):
-        # The old source has returned exactly the verified prefix again.
+    if not missing_archive and matches(exact):
+        # The old source has returned exactly the previously archived prefix.
         if row["status"]=="paused_integrity":
             if not capacity_available(db,row,market):
                 return {"status":"waiting","reason":"PAPER capacity reserved for existing active observations"},bars
@@ -149,7 +154,16 @@ def recover(db, asset, market, bars, now):
     spec=json.loads(row["spec"]); origin=json.loads(row["origin"])
     if research.digest(spec)!=origin.get("id") or row["cost"]!=market.cost_bps:
         return {"status":"waiting","reason":"frozen identity or cost mismatch"},bars
-    changed=sum(data.fingerprint(old.loc[[day]])!=data.fingerprint(exact.loc[[day]]) for day in old.index)
+    # No exact per-candle comparison is possible without the old archive.
+    changed=(None if missing_archive else
+             sum(data.fingerprint(old.loc[[day]])!=data.fingerprint(exact.loc[[day]]) for day in old.index))
+    if missing_archive:
+        unstable=db.execute("""SELECT count(*) FROM paper WHERE asset=?
+            AND status IN ('paused_integrity','revised_before_start')""",(asset,)).fetchone()[0]
+        if origin.get("revision_replaces") or unstable>=2:
+            return {"status":"waiting","reason":"repeated_provider_revision_quarantine"},bars
+        if not capacity_available(db,row,market):
+            return {"status":"waiting","reason":"PAPER capacity reserved for existing active observations"},bars
     # The long history is used only for fresh qualification, not old evidence.
     if len(bars)<600:
         return {"status":"waiting","reason":"insufficient history for fresh qualification"},bars
@@ -161,7 +175,7 @@ def recover(db, asset, market, bars, now):
     receipt=central_review(row,spec,bars,now,discovery,validation)
     if receipt is None:
         return {"status":"waiting","reason":"central research contract unavailable"},bars
-    if receipt.get("status")=="INVALID_EVIDENCE":
+    if receipt.get("status")=="INVALID_EVIDENCE" or (missing_archive and receipt.get("live_allowed") is not False):
         return {"status":"waiting","reason":"central evidence invalid"},bars
     prior=json.loads(row["result"] or "{}")
     evidence={"status":"recheck_rejected","changed_candles":changed,"checked_at":now.isoformat(),
@@ -173,6 +187,12 @@ def recover(db, asset, market, bars, now):
     accepted=not failures
     if failures:
         evidence["reason"]="failed_"+ "_and_".join(failures)
+    if missing_archive:
+        evidence["status"]="fresh_epoch_qualified" if accepted else "fresh_epoch_rejected"
+        evidence["old_archive_status"]="missing"
+        evidence["matches_old_hashes"]=matches(exact)
+        if not accepted:
+            return {"status":"waiting","reason":"fresh qualification: "+evidence["reason"]},bars
     if accepted:
         now=max(now,datetime.now(UTC)) if os.getenv("GITHUB_ACTIONS")=="true" else now
         start=max(now.date()+timedelta(days=1),bars.index[-1].date()+timedelta(days=1)).isoformat()
@@ -193,13 +213,14 @@ def recover(db, asset, market, bars, now):
             evidence["reason"]="repeated_provider_revision_quarantine"
             accepted=False
         else:
-            evidence.update(status="restarted",new_start=start)
+            evidence.update(status="fresh_epoch_started" if missing_archive else "restarted",new_start=start)
     # Preserve the old status/evidence (including its original error) and never
     # overwrite price hashes, observed returns, cursor or archived candles.
     result={**prior,"reason":f"confirmed_{market.source}_provider_revision","forward_validation_complete":False,
             "last_verified_cursor":row["cursor"],"revision_recovery":evidence}
-    db.execute("UPDATE paper SET status='paused_integrity',result=? WHERE sequence=?",
-               (research.canonical(result),row["sequence"]))
+    if not missing_archive:
+        db.execute("UPDATE paper SET status='paused_integrity',result=? WHERE sequence=?",
+                   (research.canonical(result),row["sequence"]))
     if accepted:
         new_origin={**origin,"revision_replaces":row["sequence"],"data_start":str(bars.index[0].date()),
                     "data_end":cutoff,"data_sha256":data.fingerprint(bars),
@@ -213,6 +234,7 @@ def recover(db, asset, market, bars, now):
         fresh=db.execute("SELECT * FROM paper WHERE sequence=?",(inserted.lastrowid,)).fetchone()
         paper_archive.capture(db,fresh,anchor)
         evidence["replacement_sequence"]=inserted.lastrowid
-        db.execute("UPDATE paper SET result=? WHERE sequence=?", (research.canonical(result),row["sequence"]))
+        if not missing_archive:
+            db.execute("UPDATE paper SET result=? WHERE sequence=?", (research.canonical(result),row["sequence"]))
     db.execute("DELETE FROM paper_data_issues WHERE asset=?",(asset,))
     return {"sequence":row["sequence"],**evidence},bars

@@ -177,3 +177,65 @@ class EquityRecoveryTests(unittest.TestCase):
         with patch.dict(paper_admission.CAPACITY,{"US":0}):
             self.assertEqual(self.execute(self.bars,self.bars)["status"],"waiting")
         self.assertEqual(dict(self.db.execute("SELECT * FROM paper").fetchone()),self.row)
+
+    def after_cursor(self, *, changed):
+        sessions=recovery.equity_sessions(self.market,"2022-01-01","2026-12-02")
+        frame=market_frame(len(sessions)).set_axis(sessions)
+        if changed:
+            frame.loc[self.cursor,"volume"]+=1
+        self.now=datetime(2026,12,3,10,tzinfo=UTC)
+        self.db.execute("DELETE FROM paper_candle_archive")
+        return frame
+
+    def test_missing_legacy_archive_can_start_separate_future_epoch(self):
+        frame=self.after_cursor(changed=True)
+        out=self.execute(frame,frame)
+        self.assertEqual(out["status"],"fresh_epoch_started")
+        old,new=list(self.db.execute("SELECT * FROM paper ORDER BY sequence"))
+        self.assertEqual(dict(old),self.row)
+        self.assertEqual(new["status"],"active")
+        self.assertIsNone(new["cursor"])
+        self.assertGreater(new["start"],self.now.date().isoformat())
+        origin=json.loads(new["origin"])
+        self.assertEqual(origin["revision_replaces"],old["sequence"])
+        self.assertEqual(origin["revision_recovery"]["old_archive_status"],"missing")
+        self.assertIsNone(origin["revision_recovery"]["changed_candles"])
+        self.assertEqual(self.db.execute("SELECT metrics FROM paper_progress WHERE sequence=?",(old["sequence"],)).fetchone()[0],'{"bars":4}')
+        self.assertIsNone(self.db.execute("SELECT 1 FROM paper_progress WHERE sequence=?",(new["sequence"],)).fetchone())
+        self.assertIsNone(paper_archive.read_prefix(self.db,old["sequence"])[0])
+        self.assertIsNotNone(paper_archive.read_prefix(self.db,new["sequence"])[0])
+        self.assertEqual(recovery.pending_assets(self.db,"US"),[])
+        self.assertIsNone(self.execute(frame,frame))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM paper").fetchone()[0],2)
+
+    def test_missing_archive_does_not_bypass_rechecks_or_replace_old_record(self):
+        frame=self.after_cursor(changed=True)
+        self.assertEqual(self.execute(frame,frame,passed=False)["status"],"waiting")
+        disagreeing=frame.copy()
+        disagreeing.loc[self.cursor,"volume"]+=1
+        self.assertEqual(self.execute(frame,disagreeing)["status"],"waiting")
+        with patch.object(recovery,"capacity_available",return_value=False):
+            self.assertEqual(self.execute(frame,frame)["status"],"waiting")
+        self.assertEqual([dict(r) for r in self.db.execute("SELECT * FROM paper")],[self.row])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM paper_candle_archive").fetchone()[0],0)
+
+    def test_missing_archive_never_resumes_old_epoch_even_on_exact_hash_match(self):
+        self.after_cursor(changed=False)
+        future=self.bars.iloc[[-1]].copy().set_axis([recovery.pd.Timestamp("2026-12-02")])
+        exact=recovery.pd.concat([self.bars,future])
+        out=self.execute(exact,exact)
+        self.assertEqual(out["status"],"fresh_epoch_started")
+        self.assertTrue(out["matches_old_hashes"])
+        old,new=list(self.db.execute("SELECT * FROM paper ORDER BY sequence"))
+        self.assertEqual(dict(old),self.row)
+        self.assertIsNone(new["cursor"])
+
+    def test_missing_archive_requires_a_research_only_central_review(self):
+        frame=self.after_cursor(changed=True)
+        for receipt in (None,{"live_allowed":True},{"live_allowed":False,"status":"INVALID_EVIDENCE"}):
+            with patch.object(recovery,"exact_yahoo",return_value=frame.loc[self.anchor:]), \
+                 patch.object(research,"history_metrics",return_value={"pass":True}), \
+                 patch.object(recovery.reference,"audit_validation",return_value={"status":"matched"}), \
+                 patch.object(recovery,"central_review",return_value=receipt):
+                self.assertEqual(recovery.recover(self.db,self.asset,self.market,frame,self.now)[0]["status"],"waiting")
+        self.assertEqual([dict(r) for r in self.db.execute("SELECT * FROM paper")],[self.row])
