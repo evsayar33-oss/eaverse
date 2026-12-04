@@ -1,11 +1,11 @@
 {
   "repository": "evsayar33-oss/eaverse",
-  "observed_at": "2026-12-04T14:51:39.375621+00:00",
+  "observed_at": "2026-12-04T16:41:16.730344+00:00",
   "metrics": {
-    "repository_bytes": 1821696,
+    "repository_bytes": 1823744,
     "cache_bytes": 0,
-    "artifact_bytes": 72837204,
-    "artifact_count": 169,
+    "artifact_bytes": 72846161,
+    "artifact_count": 170,
     "release_count": 73,
     "release_asset_bytes": 999255876,
     "checkpoint_compressed_bytes": 102231636,
@@ -145,7 +145,15 @@
     }
   ],
   "billing_quota": "unknown: account billing permission required",
-  "archive_candidates": 1,
+  "cache_inventory": {
+    "listed_bytes": 0,
+    "listed_count": 0,
+    "usage_bytes": 0,
+    "difference_bytes": 0,
+    "status": "MATCHED",
+    "families": {}
+  },
+  "archive_candidates": 0,
   "archive_pending": 0,
   "workflow_states": {
     ".github/workflows/causal_discovery.yml": "active",
@@ -163,6 +171,15 @@
     ".github/workflows/research.yml": "active",
     ".github/workflows/research_coverage_ci.yml": "active",
     ".github/workflows/watchdog.yml": "active"
+  },
+  "archive_restore": {
+    "status": "VERIFIED",
+    "artifact_id": 14704928948,
+    "tag": "evidence-archive-29409857",
+    "verified_at": "2026-12-04T16:41:16.730344+00:00",
+    "bytes": 3754,
+    "sha256": "cd2261fdce97403223173fd29191e9c7af23a867bbbbe2d10843063603e6cfde",
+    "eligible_count": 70
   },
   "operational_warning_budgets": {
     "repository_bytes": 734003200,
