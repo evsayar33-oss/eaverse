@@ -45,6 +45,16 @@ class GuardianTests(unittest.TestCase):
             with self.assertRaises(gzip.BadGzipFile):
                 guardian.measure_expanded_checkpoint(p, 20)
 
+    def test_zstd_checkpoint_measurement(self):
+        import shutil
+        if not shutil.which('zstd'):self.skipTest('zstd not installed')
+        with tempfile.TemporaryDirectory() as d:
+            raw=Path(d)/'state';raw.write_bytes(b'0123456789'*10000)
+            packed=Path(d)/'state.zst'
+            subprocess.run(['zstd','-q','--long=27','-5',str(raw),'-o',str(packed)],check=True)
+            self.assertEqual(guardian.measure_expanded_checkpoint(packed,200000),(100000,True))
+            self.assertEqual(guardian.measure_expanded_checkpoint(packed,123),(124,False))
+
     def test_artifacts_only_near_expiry(self):
         now = datetime.now(timezone.utc)
         artifacts = [{'id': i, 'expired': expired, 'expires_at': (now + timedelta(days=d)).isoformat()}
