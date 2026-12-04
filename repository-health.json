@@ -1,8 +1,8 @@
 {
   "repository": "evsayar33-oss/eaverse",
-  "observed_at": "2026-12-04T16:41:16.730344+00:00",
+  "observed_at": "2026-12-04T17:36:26.598040+00:00",
   "metrics": {
-    "repository_bytes": 1823744,
+    "repository_bytes": 1841152,
     "cache_bytes": 0,
     "artifact_bytes": 72846161,
     "artifact_count": 170,
