@@ -1,68 +1,20 @@
 {
   "repository": "evsayar33-oss/eaverse",
-  "observed_at": "2026-12-03T10:31:33.417741+00:00",
+  "observed_at": "2026-12-04T13:20:05.681582+00:00",
   "metrics": {
-    "repository_bytes": 1734656,
+    "repository_bytes": 1795072,
     "cache_bytes": 0,
-    "artifact_bytes": 72181349,
-    "artifact_count": 176,
-    "release_count": 67,
-    "release_asset_bytes": 923741323,
-    "checkpoint_compressed_bytes": 135715696,
-    "checkpoint_uncompressed_bytes": 734457856
+    "artifact_bytes": 72643894,
+    "artifact_count": 170,
+    "release_count": 72,
+    "release_asset_bytes": 1028086446,
+    "checkpoint_compressed_bytes": 161917521,
+    "checkpoint_uncompressed_bytes": 848572416
   },
   "alerts": [],
   "errors": [],
   "repaired": [],
   "archives": [
-    {
-      "id": 15112357598,
-      "tag": "evidence-archive-30224715"
-    },
-    {
-      "id": 15142440994,
-      "tag": "evidence-archive-30284881"
-    },
-    {
-      "id": 15142802330,
-      "tag": "evidence-archive-30285604"
-    },
-    {
-      "id": 15143670475,
-      "tag": "evidence-archive-30287340"
-    },
-    {
-      "id": 15143786634,
-      "tag": "evidence-archive-30287573"
-    },
-    {
-      "id": 15145066582,
-      "tag": "evidence-archive-30290133"
-    },
-    {
-      "id": 15145471677,
-      "tag": "evidence-archive-30290943"
-    },
-    {
-      "id": 15159748789,
-      "tag": "evidence-archive-30319497"
-    },
-    {
-      "id": 15193866607,
-      "tag": "evidence-archive-30387733"
-    },
-    {
-      "id": 15197178023,
-      "tag": "evidence-archive-30394356"
-    },
-    {
-      "id": 15198488641,
-      "tag": "evidence-archive-30396977"
-    },
-    {
-      "id": 15202230102,
-      "tag": "evidence-archive-30404460"
-    },
     {
       "id": 15202910583,
       "tag": "evidence-archive-30405821"
@@ -174,10 +126,30 @@
     {
       "id": 15660853696,
       "tag": "evidence-archive-31321707"
+    },
+    {
+      "id": 15708899854,
+      "tag": "evidence-archive-31417799"
+    },
+    {
+      "id": 15780075523,
+      "tag": "evidence-archive-31560151"
+    },
+    {
+      "id": 15825221092,
+      "tag": "evidence-archive-31650442"
+    },
+    {
+      "id": 15837491724,
+      "tag": "evidence-archive-31674983"
+    },
+    {
+      "id": 15837808157,
+      "tag": "evidence-archive-31675616"
     }
   ],
   "billing_quota": "unknown: account billing permission required",
-  "archive_candidates": 0,
+  "archive_candidates": 5,
   "archive_pending": 0,
   "workflow_states": {
     ".github/workflows/causal_discovery.yml": "active",
@@ -186,6 +158,7 @@
     ".github/workflows/early_flow_lab.yml": "active",
     ".github/workflows/equity_source_intelligence.yml": "active",
     ".github/workflows/extended_flow_lab.yml": "active",
+    ".github/workflows/native_research_scope_ci.yml": "active",
     ".github/workflows/native_strategy_research.yml": "active",
     ".github/workflows/paper_incident_audit.yml": "active",
     ".github/workflows/pit_history_research.yml": "active",
