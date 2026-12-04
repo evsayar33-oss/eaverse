@@ -1,28 +1,20 @@
 {
   "repository": "evsayar33-oss/eaverse",
-  "observed_at": "2026-12-04T13:20:05.681582+00:00",
+  "observed_at": "2026-12-04T14:51:39.375621+00:00",
   "metrics": {
-    "repository_bytes": 1795072,
+    "repository_bytes": 1821696,
     "cache_bytes": 0,
-    "artifact_bytes": 72643894,
-    "artifact_count": 170,
-    "release_count": 72,
-    "release_asset_bytes": 1028086446,
-    "checkpoint_compressed_bytes": 161917521,
-    "checkpoint_uncompressed_bytes": 848572416
+    "artifact_bytes": 72837204,
+    "artifact_count": 169,
+    "release_count": 73,
+    "release_asset_bytes": 999255876,
+    "checkpoint_compressed_bytes": 102231636,
+    "checkpoint_uncompressed_bytes": 875855872
   },
   "alerts": [],
   "errors": [],
   "repaired": [],
   "archives": [
-    {
-      "id": 15202910583,
-      "tag": "evidence-archive-30405821"
-    },
-    {
-      "id": 15203758000,
-      "tag": "evidence-archive-30407516"
-    },
     {
       "id": 15235296352,
       "tag": "evidence-archive-30470592"
@@ -146,10 +138,14 @@
     {
       "id": 15837808157,
       "tag": "evidence-archive-31675616"
+    },
+    {
+      "id": 15848470259,
+      "tag": "evidence-archive-31696940"
     }
   ],
   "billing_quota": "unknown: account billing permission required",
-  "archive_candidates": 5,
+  "archive_candidates": 1,
   "archive_pending": 0,
   "workflow_states": {
     ".github/workflows/causal_discovery.yml": "active",
