@@ -74,7 +74,10 @@ jobs:
         run: python -m eaverse.archive
       - name: Commit results before notification
         id: research_checkpoint
-        run: python -m eaverse.checkpoint save
+        run: |
+          set -euo pipefail
+          python -m eaverse.checkpoint save --zstd
+          echo "db_sha=$(sha256sum runtime/research.sqlite | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Publish research summary
         if: always() && steps.discover.outcome == 'success'
         uses: actions/upload-artifact@v4
@@ -103,7 +106,16 @@ jobs:
         run: python -m eaverse.delivery
       - name: Save notification receipts
         if: always() && steps.delivery.outcome != 'skipped'
-        run: python -m eaverse.checkpoint save
+        env:
+          CONFIRMED_DB_SHA: ${{ steps.research_checkpoint.outputs.db_sha }}
+        run: |
+          set -euo pipefail
+          NOW_SHA="$(sha256sum runtime/research.sqlite | cut -d' ' -f1)"
+          if [[ "$CONFIRMED_DB_SHA" =~ ^[0-9a-f]{64}$ ]] && [[ "$NOW_SHA" == "$CONFIRMED_DB_SHA" ]]; then
+            echo "Unchanged byte-identical database already published; no second compression/upload"
+          else
+            python -m eaverse.checkpoint save --zstd
+          fi
       - name: Surface publication failure after saving state
         if: always() && (steps.archival.outcome == 'failure' || steps.paper_panel.outcome == 'failure')
         run: exit 1

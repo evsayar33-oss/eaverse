@@ -89,15 +89,23 @@ def verify_copy(original, recovered, expected=None):
 
 
 def measure_expanded_checkpoint(path, bound=4 * GIB):
-    """Return verified gzip bytes or a lower bound, never a modulo-32-bit value."""
-    total = 0
-    with gzip.open(path, 'rb') as stream:
-        while total <= bound:
-            data = stream.read(min(8 * MIB, bound - total + 1))
-            if not data:
-                return total, True
-            total += len(data)
-    return total, False
+    """Return verified expansion bytes or a lower bound, never a modulo value."""
+    def measure(stream):
+        total=0
+        while total<=bound:
+            data=stream.read(min(8*MIB,bound-total+1))
+            if not data:return total,True
+            total+=len(data)
+        return total,False
+    if Path(path).suffix=='.zst':
+        with subprocess.Popen(['zstd','-q','-d','-c','--long=27',str(path)],stdout=subprocess.PIPE) as proc:
+            try:
+                result=measure(proc.stdout)
+                if result[1] and proc.wait()!=0:raise ValueError('checkpoint zstd decode failed')
+                return result
+            finally:
+                if proc.poll() is None:proc.terminate();proc.wait()
+    with gzip.open(path,'rb') as stream:return measure(stream)
 
 
 def preserve_artifact(repo, artifact, head):
@@ -269,7 +277,7 @@ def audit(repo, apply=False, archive=True):
                 alerts.append(f"Release {release['tag_name']}: {len(assets)} assets; split before 1000")
             if release['tag_name'] == 'research-state-v1':
                 checkpoints = sorted((a for a in assets if a['name'].startswith('state-')
-                                      and a['name'].endswith('.sqlite.gz')), key=lambda a:a['name'])
+                                      and a['name'].endswith(('.sqlite.gz','.sqlite.zst'))), key=lambda a:a['name'])
                 if checkpoints:
                     latest = checkpoints[-1]
                     metrics['checkpoint_compressed_bytes'] = latest['size']

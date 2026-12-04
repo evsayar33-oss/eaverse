@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 import gzip
 import hashlib
 import json
@@ -20,7 +20,7 @@ from .delivery import gh
 
 
 TAG = "research-state-v1"
-NAME = re.compile(r"state-([0-9]{20})-([0-9a-f]{64})\.sqlite\.gz")
+NAME = re.compile(r"state-([0-9]{20})-([0-9a-f]{64})\.sqlite\.(gz|zst)")
 GIB = 1024 ** 3
 # GitHub release assets must be strictly smaller than 2 GiB.
 RELEASE_ASSET_LIMIT = 2 * GIB
@@ -124,7 +124,7 @@ def restore(path):
         capacity=disk_capacity(path)
         print("CHECKPOINT_CAPACITY "+json.dumps(capacity,sort_keys=True),flush=True)
         db_path = Path(temp) / "restored.sqlite"
-        with gzip.open(archive, "rb") as compressed, db_path.open("wb") as out:
+        with checkpoint_stream(archive) as compressed, db_path.open("wb") as out:
             while block := compressed.read(1024 * 1024):
                 if out.tell() + len(block) > capacity["max_working_ledger_bytes"]:
                     raise ValueError("checkpoint exceeds measured safe working capacity")
@@ -146,7 +146,50 @@ def gzip_archive(source,target,limit):
         raise
 
 
-def smallest_archive(path,temp):
+@contextmanager
+def checkpoint_stream(path):
+    """Both historic gzip and bounded-window zstd checkpoints are readable."""
+    path=Path(path)
+    if path.suffix=='.gz':
+        with gzip.open(path,'rb') as stream:yield stream
+        return
+    if path.suffix!='.zst':raise ValueError('unsupported checkpoint format')
+    with subprocess.Popen(['zstd','-q','-d','-c','--long=27',str(path)],stdout=subprocess.PIPE) as proc:
+        try:
+            yield proc.stdout
+            if proc.wait()!=0:raise ValueError('checkpoint zstd decode failed')
+        finally:
+            if proc.poll() is None:proc.terminate();proc.wait()
+
+
+def zstd_archive(source,target,limit):
+    """Use a bounded two-thread compressor and prove the exact decoded bytes.
+
+    This is another lossless transfer encoding, not an altered ledger.
+    No archive is eligible for publication before the decoded digest matches.
+    """
+    try:
+        with target.open('xb') as raw,subprocess.Popen(
+                ['zstd','-q','-5','--long=27','-T2','-c',str(source)],stdout=subprocess.PIPE) as proc:
+            bound=BoundedArchive(raw,limit)
+            try:
+                while chunk:=proc.stdout.read(1024*1024):bound.write(chunk)
+                if proc.wait()!=0:raise OSError('zstd compression failed')
+            finally:
+                if proc.poll() is None:proc.terminate();proc.wait()
+        h=hashlib.sha256();size=0
+        with checkpoint_stream(target) as stream:
+            while block:=stream.read(1024*1024):
+                size+=len(block)
+                if size>source.stat().st_size:raise ValueError('checkpoint roundtrip size mismatch')
+                h.update(block)
+        if size!=source.stat().st_size or h.hexdigest()!=file_digest(source):
+            raise ValueError('checkpoint roundtrip bytes mismatch')
+    except BaseException:
+        target.unlink(missing_ok=True);raise
+
+
+def smallest_archive(path,temp,*,allow_zstd=False):
     """Keep packed working ledger, but measure both safe transfer encodings.
 
     Per-record compression can reduce SQLite allocation yet weaken outer gzip
@@ -161,11 +204,21 @@ def smallest_archive(path,temp):
     copy=temp/"canonical.sqlite"
     error=None
     sizes={}
+    paths={}
+    def candidate(label,src,dst,encoder):
+        encoder(src,dst,disk_capacity(path)['max_archive_bytes'])
+        sizes[label]=dst.stat().st_size;paths[label]=dst
+    def optional_zstd(label,src):
+        if not allow_zstd or not shutil.which('zstd'):return
+        try:
+            candidate(label+'-zstd',src,temp/(label+'.sqlite.zst'),zstd_archive)
+        except (OSError,ValueError) as exc:
+            print(f'::warning::Verified zstd candidate unavailable ({label}): {type(exc).__name__}',flush=True)
     try:
-        gzip_archive(path,packed,disk_capacity(path)["max_archive_bytes"])
-        sizes["packed"]=packed.stat().st_size
+        candidate("packed",path,packed,gzip_archive)
     except OSError as exc:
         error=exc
+    optional_zstd("packed",path)
     try:
         count,estimated=storage_codec.expansion_estimate(path)
         capacity=disk_capacity(path)
@@ -176,8 +229,10 @@ def smallest_archive(path,temp):
             proof=storage_codec.compact(copy,expand=True,vacuum_threshold=0)
             if sum(v["changed"] for v in proof["tables"].values())!=count:
                 raise ValueError("canonical archive expansion count mismatch")
-            gzip_archive(copy,canonical,disk_capacity(path)["max_archive_bytes"])
-            sizes["canonical"]=canonical.stat().st_size
+            try:
+                candidate("canonical",copy,canonical,gzip_archive)
+            finally:
+                optional_zstd("canonical",copy)
         elif count:
             print("::notice::Canonical archive comparison skipped: insufficient measured scratch capacity",flush=True)
     except (OSError,ValueError,sqlite3.Error) as exc:
@@ -188,12 +243,12 @@ def smallest_archive(path,temp):
     if not sizes:
         raise RuntimeError("no checkpoint archive fits measured capacity") from error
     selected=min(sizes,key=sizes.get)
-    result=(packed if selected=="packed" else canonical)
+    result=paths[selected]
     print("CHECKPOINT_ARCHIVE "+json.dumps(dict(candidates_bytes=sizes,selected=selected,
                                                 archive_bytes=sizes[selected]),sort_keys=True),flush=True)
     return result
 
-def save(path):
+def save(path,*,allow_zstd=False):
     if not path.is_file():
         raise ValueError("checkpoint missing")
     # Reclaim capacity before uploading within physical storage limits. The codec
@@ -212,11 +267,12 @@ def save(path):
     items = assets()
     generation = int(NAME.fullmatch(items[0]["name"]).group(1)) + 1 if items else 1
     with tempfile.TemporaryDirectory(dir=path.parent) as temp:
-        archive = smallest_archive(path,Path(temp))
+        archive = smallest_archive(path,Path(temp),allow_zstd=allow_zstd)
         sha = file_digest(archive)
         if items and NAME.fullmatch(items[0]["name"]).group(2) == sha:
             return
-        asset_path = archive.rename(archive.with_name(f"state-{generation:020}-{sha}.sqlite.gz"))
+        suffix = "zst" if archive.suffix == ".zst" else "gz"
+        asset_path = archive.rename(archive.with_name(f"state-{generation:020}-{sha}.sqlite.{suffix}"))
         for attempt in range(4):
             try:
                 gh("release", "upload", TAG, str(asset_path), "-R", repository())
@@ -241,5 +297,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["restore", "save"])
     parser.add_argument("--db", type=Path, default=Path("runtime/research.sqlite"))
+    parser.add_argument('--zstd',action='store_true',help='allow verified smaller zstd transfer encoding')
     args = parser.parse_args()
-    {"restore": restore, "save": save}[args.action](args.db)
+    if args.action=='restore':restore(args.db)
+    else:save(args.db,allow_zstd=args.zstd)

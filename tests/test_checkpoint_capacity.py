@@ -90,3 +90,35 @@ class CapacityTests(unittest.TestCase):
             with patch.object(C,"disk_capacity",return_value={"max_archive_bytes":1024**2,"free_bytes":2,"reserve_bytes":1}):
                 chosen=C.smallest_archive(source,target)
             self.assertEqual(chosen.name,"state-packed")
+
+    def test_zstd_roundtrip_and_legacy_restore(self):
+        import hashlib,shutil,sqlite3
+        if not shutil.which('zstd'):self.skipTest('zstd not installed')
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);source=root/'source.sqlite';target=root/'target.sqlite'
+            with sqlite3.connect(source) as db:
+                db.execute('CREATE TABLE evidence(id INTEGER PRIMARY KEY,payload TEXT)')
+                db.execute('INSERT INTO evidence VALUES(1,?)',('source evidence '*20000,))
+            archive=root/'source.sqlite.zst'
+            C.zstd_archive(source,archive,1024**2)
+            name='state-00000000000000000002-'+C.file_digest(archive)+'.sqlite.zst'
+            def download(*args):shutil.copyfile(archive,Path(args[-1],name))
+            with patch.object(C,'assets',return_value=[{'name':name,'size':archive.stat().st_size}]),patch.object(C,'gh',side_effect=download),patch.object(C,'repository',return_value='test/repo'),patch.object(C.shutil,'disk_usage',return_value=Usage(14*G,4*G,10*G)):
+                C.restore(target)
+            self.assertEqual(C.file_digest(source),C.file_digest(target))
+            with self.assertRaises(OSError):C.zstd_archive(source,root/'too-small.sqlite.zst',1)
+            self.assertFalse((root/'too-small.sqlite.zst').exists())
+
+    def test_zstd_optional_selection_never_larger_than_gzip(self):
+        import shutil,sqlite3
+        if not shutil.which('zstd'):self.skipTest('zstd not installed')
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);source=root/'db.sqlite'
+            with sqlite3.connect(source) as db:
+                db.execute('CREATE TABLE evidence(payload TEXT)')
+                db.executemany('INSERT INTO evidence VALUES(?)',[(('a'*100000)+str(i),) for i in range(25)])
+            target=root/'transfer';target.mkdir();before=C.file_digest(source)
+            candidate=C.smallest_archive(source,target,allow_zstd=True)
+            self.assertEqual(C.file_digest(source),before)
+            self.assertLessEqual(candidate.stat().st_size,(target/'state-packed').stat().st_size)
+            self.assertTrue((target/'packed.sqlite.zst').exists())
