@@ -122,6 +122,20 @@ class ResearchTests(unittest.TestCase):
             self.assertEqual(result["status"], "paper_gate_failed")
             self.assertIsNone(engine.advance_paper(db, "BTC", bars))
 
+    def test_delivery_preserves_order_across_bounded_batches(self):
+        with engine.connect(":memory:") as db:
+            for idx in range(25):
+                engine.enqueue(db, f"event-{idx}", "market observation")
+            with patch.object(delivery, "telegram", return_value="telegram:42") as send:
+                delivery.deliver(db)
+                self.assertEqual(send.call_count, 20)
+                self.assertEqual(
+                    [row["id"] for row in db.execute("SELECT id FROM outbox WHERE receipt IS NULL ORDER BY rowid")],
+                    [f"event-{idx}" for idx in range(20, 25)],
+                )
+                delivery.deliver(db)
+            self.assertEqual(send.call_count, 25)
+
     def test_checkpoint_and_receipts_do_not_reset_after_retry(self):
         with engine.connect(":memory:") as db:
             engine.enqueue(db, "incident", "actionable")

@@ -43,8 +43,8 @@ def issue(key, message):
 
 
 def deliver(db):
-    rows = list(db.execute("SELECT id,message FROM outbox WHERE receipt IS NULL ORDER BY rowid"))
-    for row in rows[:20]:
+    rows = db.execute("SELECT id,message FROM outbox WHERE receipt IS NULL ORDER BY rowid LIMIT 20").fetchall()
+    for row in rows:
         receipt = telegram(row["message"] + f"\nOlay: {row['id']}")
         if receipt is None:
             if not os.getenv("GITHUB_REPOSITORY"):
