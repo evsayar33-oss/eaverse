@@ -98,6 +98,7 @@ class FocusTests(unittest.TestCase):
 
     def test_focus_uses_idle_reserved_time_beyond_baseline_and_keeps_identity(self):
         with engine.connect(":memory:") as db, patch.object(focus,"BASE_SLOTS",4), \
+                patch.object(focus,"CHECKPOINT_HEADROOM",1024**3), \
                 patch.object(cr,"evaluate",return_value=("evaluated","id")):
             asset,mode=focus.select(db,self.catalogs,self.today)
             result=focus.batch(db,asset,data.MARKETS[0],self.bars,{}, {},
