@@ -162,6 +162,32 @@ class IntegrityTests(unittest.TestCase):
         naïve["source_receipts"][0]["official_publication_verified"] = False
         self.check_blocked(naïve, "RIGHTS_CLOCK_OR_VINTAGE_UNVERIFIED")
 
+    def test_both_events_must_match_audited_asset_and_have_identity(self):
+        bad = copy.deepcopy(self.bundle)
+        for key in ("primary_event", "independent_confirmation"):
+            bad[key]["asset_identity"] = "CRYPTO:ETH"
+        self.check_blocked(bad, "EVENT_NOT_LINKED_TO_AUDITED_SOURCE")
+        bad = copy.deepcopy(self.bundle)
+        for key in ("primary_event", "independent_confirmation"):
+            bad[key]["economic_event_id"] = ""
+        self.check_blocked(bad, "DIFFERENT_ECONOMIC_EVENTS")
+
+    def test_latest_revision_tie_and_backdated_publication_are_blocked(self):
+        bad = copy.deepcopy(self.bundle)
+        row = bad["source_receipts"][0]
+        row["revisions"].append(dict(row["revisions"][0], revision_id="v2"))
+        self.check_blocked(bad, "AMBIGUOUS_LATEST_REVISION_PUBLICATION")
+        row["revisions"][-1]["revision_published_at_utc"] = utc("2023-03-07")
+        row["revision_id"] = "v2"
+        self.check_blocked(bad, "BACKDATED_SELECTED_REVISION_FIRST_SEEN")
+        row["first_seen_at_utc"] = utc("2023-03-08")
+        self.check_blocked(bad, "EVENT_NOT_LINKED_TO_AUDITED_SOURCE")
+        bad["primary_event"]["public_at_utc"] = utc("2023-03-07")
+        bad["independent_confirmation"]["public_at_utc"] = utc("2023-03-07")
+        self.assertTrue(gate.preflight(self.design, bad, root=self.root)["research_ready"])
+        row["revisions"][-1]["original_publication_evidence_verified"] = "false"
+        self.check_blocked(bad, "UNVERIFIED_REVISION_PUBLICATION_CLOCK")
+
     def test_delisted_asset_not_replaced_by_today_ticker(self):
         gone = copy.deepcopy(self.bundle)
         gone["entity_history"][0]["delisted"] = True
@@ -210,6 +236,11 @@ class IntegrityTests(unittest.TestCase):
                  "levels": [{"side": "bids", "price": 25000, "quantity": 2}]}
         ok = gate.validate_native_book(snapshot, [delta])
         self.assertEqual(ok["last_sequence"], 100)
+        for sequence in (99.5, True, "99"):
+            with self.assertRaisesRegex(ValueError, "BOOK_SEQUENCE_INVALID"):
+                gate.validate_native_book(dict(snapshot, sequence=sequence), [delta])
+        with self.assertRaisesRegex(ValueError, "BOOK_GAP_OR_REORDER"):
+            gate.validate_native_book(snapshot, [dict(delta, first_sequence=100.0)])
         bad = dict(delta, first_sequence=101)
         with self.assertRaisesRegex(ValueError, "BOOK_GAP_OR_REORDER"):
             gate.validate_native_book(snapshot, [bad])

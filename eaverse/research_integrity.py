@@ -69,13 +69,13 @@ def entity_asof(history, *, identity, decision_at):
         raise ValueError("NO_DELIST_AWARE_ENTITY_HISTORY")
     timeline = []
     for version in history:
-        if version.get("stable_id") != identity or not version.get("symbol"):
+        if not isinstance(identity, str) or not identity.strip() or version.get("stable_id") != identity or not version.get("symbol"):
             raise ValueError("ENTITY_PERMANENT_ID_MISMATCH")
         begin = stamp(version["valid_from_utc"])
         finish = stamp(version["valid_to_utc"]) if version.get("valid_to_utc") else None
         if finish is not None and finish <= begin:
             raise ValueError("ENTITY_INVALID_LIFESPAN")
-        if not version.get("original_listing_and_symbol_publication_verified", False):
+        if version.get("original_listing_and_symbol_publication_verified") is not True:
             raise ValueError("ENTITY_EFFECTIVE_DATE_NOT_PIT_PUBLICATION")
         if version.get("delisted") and finish is None:
             raise ValueError("DELIST_DATE_NOT_RECORDED")
@@ -105,13 +105,15 @@ def revision_asof(revisions, *, observation_at, decision_at):
         published = stamp(row["revision_published_at_utc"])
         if published < observation:
             raise ValueError("REVISION_BEFORE_OBSERVATION")
-        if not row.get("original_publication_evidence_verified"):
+        if row.get("original_publication_evidence_verified") is not True:
             raise ValueError("UNVERIFIED_REVISION_PUBLICATION_CLOCK")
         if published <= decision:
             eligible.append((published, vintage, row))
     if not eligible:
         raise ValueError("NO_REVISION_VISIBLE_AT_DECISION")
-    eligible.sort(key=lambda r: (r[0], r[1]))
+    eligible.sort(key=lambda r: r[0])
+    if len(eligible) > 1 and eligible[-1][0] == eligible[-2][0]:
+        raise ValueError("AMBIGUOUS_LATEST_REVISION_PUBLICATION")
     return eligible[-1][2]
 
 
@@ -120,8 +122,8 @@ def validate_native_book(snapshot, deltas):
     venue, instrument = snapshot.get("venue"), snapshot.get("instrument")
     if not venue or not instrument or snapshot.get("sequence") is None:
         raise ValueError("BOOK_SNAPSHOT_IDENTITY_REQUIRED")
-    sequence = int(snapshot["sequence"])
-    if sequence < 0:
+    sequence = snapshot["sequence"]
+    if type(sequence) is not int or sequence < 0:
         raise ValueError("BOOK_SEQUENCE_INVALID")
     state = {"bids": {}, "asks": {}}
     def apply(updates):
@@ -144,7 +146,8 @@ def validate_native_book(snapshot, deltas):
     for delta in deltas:
         if delta.get("venue") != venue or delta.get("instrument") != instrument:
             raise ValueError("CROSS_VENUE_BOOK_SPLICE_FORBIDDEN")
-        if delta.get("first_sequence") != sequence + 1 or delta.get("last_sequence") != sequence + 1:
+        if (type(delta.get("first_sequence")) is not int or type(delta.get("last_sequence")) is not int
+            or delta["first_sequence"] != sequence + 1 or delta["last_sequence"] != sequence + 1):
             raise ValueError("BOOK_GAP_OR_REORDER")
         published = stamp(delta["published_at_utc"])
         if published < previous_at:
@@ -162,9 +165,13 @@ def validate_native_book(snapshot, deltas):
 def independent_confirmation(primary, secondary, *, decision_at, max_lag_seconds=86400):
     """Different API endpoints for the same filing are NOT independent."""
     deadline = stamp(decision_at)
-    if primary.get("economic_event_id") != secondary.get("economic_event_id"):
+    if (not isinstance(primary.get("economic_event_id"), str)
+        or not primary["economic_event_id"].strip()
+        or primary.get("economic_event_id") != secondary.get("economic_event_id")):
         raise ValueError("DIFFERENT_ECONOMIC_EVENTS")
-    if primary.get("asset_identity") != secondary.get("asset_identity"):
+    if (not isinstance(primary.get("asset_identity"), str)
+        or not primary["asset_identity"].strip()
+        or primary.get("asset_identity") != secondary.get("asset_identity")):
         raise ValueError("CROSS_ASSET_CORROBORATION")
     p_root, s_root = primary.get("origin_lineage_root"), secondary.get("origin_lineage_root")
     if not p_root or not s_root or p_root == s_root:
@@ -249,6 +256,7 @@ def preflight(design, bundle=None, *, root=None):
             raise ValueError("DUPLICATE_SOURCE_RECEIPTS")
         if not set(design["source_ids"]).issubset(evidence_by_id):
             raise ValueError("DESIGN_SOURCE_RECEIPTS_MISSING")
+        selected_revisions = {}
         for source_id, row in evidence_by_id.items():
             reference = sources[source_id]
             if (row["market"] != design["market"] or reference["market"] != design["market"]
@@ -267,14 +275,15 @@ def preflight(design, bundle=None, *, root=None):
                 raise ValueError("BACKDATED_ACTUAL_FIRST_SEEN")
             if not isinstance(row.get("revision_id"), str) or not row["revision_id"]:
                 raise ValueError("REVISION_ID_REQUIRED")
-            revision_asof(row["revisions"],
-                          observation_at=row["observation_at_utc"],
-                          decision_at=decision)
+            selected = revision_asof(row["revisions"], observation_at=row["observation_at_utc"],
+                                     decision_at=decision)
             verified_blob(root, row["archive_path"], row["raw_sha256"])
-            if row["revision_id"] != revision_asof(
-                    row["revisions"], observation_at=row["observation_at_utc"],
-                    decision_at=decision)["revision_id"]:
+            if row["revision_id"] != selected["revision_id"]:
                 raise ValueError("REVISION_USED_BEFORE_PUBLISHED")
+            selected_public = stamp(selected["revision_published_at_utc"])
+            if stamp(row["first_seen_at_utc"]) < selected_public:
+                raise ValueError("BACKDATED_SELECTED_REVISION_FIRST_SEEN")
+            selected_revisions[source_id] = selected_public
             if reference["feature_family"] in NATIVE_FAMILIES:
                 if (row.get("exchange_native") is not True or
                     row.get("native_gap_count") != 0 or
@@ -294,9 +303,11 @@ def preflight(design, bundle=None, *, root=None):
             raise ValueError("CONFIRMATION_NOT_AN_AUDITED_INDEPENDENT_SOURCE")
         for event in (primary, confirming):
             receipt = evidence_by_id[event["source_id"]]
-            if (event.get("origin_lineage_root") != receipt.get("origin_lineage_root")
+            if (event.get("asset_identity") != stable
+                or event.get("origin_lineage_root") != receipt.get("origin_lineage_root")
                 or event.get("publisher") != receipt.get("venue")
-                or stamp(event["public_at_utc"]) < stamp(receipt["official_publication_at_utc"])):
+                or stamp(event["public_at_utc"]) < max(stamp(receipt["official_publication_at_utc"]),
+                                                       selected_revisions[event["source_id"]])):
                 raise ValueError("EVENT_NOT_LINKED_TO_AUDITED_SOURCE")
         independent_confirmation(primary, confirming, decision_at=decision)
         for receipt in bundle["source_receipts"]:
@@ -318,7 +329,7 @@ def preflight(design, bundle=None, *, root=None):
                                       for x in bundle["source_receipts"]),
                     "study": bundle["study"]["protocol_sha256"],
                 })}
-    except (KeyError, TypeError, ValueError, OSError) as exc:
+    except (KeyError, TypeError, ValueError, OSError, OverflowError) as exc:
         # No exception can elevate a flawed bundle. Do not expose vendor data.
         reason = str(exc)
         allowed = reason if reason.isascii() and reason.replace("_", "").isalnum() and len(reason) <= 90 else type(exc).__name__
