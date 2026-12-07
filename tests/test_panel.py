@@ -1,3 +1,5 @@
+import gzip
+import hashlib
 import json
 import tempfile
 import unittest
@@ -8,11 +10,60 @@ from unittest.mock import patch
 import pandas as pd
 from streamlit.testing.v1 import AppTest
 
-from eaverse import data, engine, indicator_research, metrics, panel, research
+from eaverse import data, engine, indicator_research, metrics, panel, panel_codec, research
 from test_research import market_frame
 
 
 class PanelTests(unittest.TestCase):
+    @staticmethod
+    def asset_name(run, content, suffix):
+        return f"paper-panel-{run:012}-0001-{hashlib.sha256(content).hexdigest()}{suffix}"
+
+    def test_large_snapshot_is_lossless_and_small_snapshot_stays_legacy(self):
+        small = {"schema": 1, "entries": [], "research": {}}
+        raw, suffix = panel.encode_snapshot(small)
+        self.assertEqual(suffix, ".json")
+        self.assertEqual(panel.decode_snapshot(self.asset_name(1, raw, suffix), raw), small)
+        large = {
+            "schema": 1,
+            "entries": [{"sequence": 91, "status": "active", "result": {"memo": "önceki" * 1000}}],
+            "research": {
+                "conditional_paper": {"decisions": [{"id": "kept"}]},
+                "combination_coverage": [{"asset": "BIST:DMRGD.IS"}],
+            },
+        }
+        with patch.object(panel_codec, "MAX_BYTES", 1024):
+            packed, suffix = panel.encode_snapshot(large)
+            self.assertEqual(suffix, ".json.gz")
+            self.assertLessEqual(len(packed), 1024)
+            self.assertEqual(panel.encode_snapshot(large), (packed, suffix))
+            self.assertEqual(panel.decode_snapshot(self.asset_name(2, packed, suffix), packed), large)
+
+    def test_bad_new_snapshots_fall_back_to_last_valid_legacy_panel(self):
+        good, old_suffix = panel.encode_snapshot({"schema": 1, "entries": [{"sequence": 90}]})
+        old = self.asset_name(80, good, old_suffix)
+        truncated = gzip.compress(b"{}")[:-3]
+        corrupt = self.asset_name(82, truncated, ".json.gz")
+        oversize = gzip.compress(b"x" * 4096)
+        huge = self.asset_name(81, oversize, ".json.gz")
+        assets = [{"name": n, "state": "uploaded"} for n in (old, huge, corrupt)]
+        content = {corrupt: truncated, huge: oversize, old: good}
+        def reader(url):
+            return json.dumps({"assets": assets}).encode() if url == panel.API else content[url.rsplit("/", 1)[1]]
+        with patch.object(panel_codec, "MAX_DECODED_BYTES", 256), patch.object(panel, "read_url", side_effect=reader):
+            self.assertEqual(panel.read_public()["entries"], [{"sequence": 90}])
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            panel.decode_snapshot(old, good + b" ")
+
+    def test_encode_rejects_oversize_decoded_or_transfer(self):
+        large = {"schema": 1, "entries": ["x" * 4096]}
+        with patch.object(panel_codec, "MAX_DECODED_BYTES", 512):
+            with self.assertRaisesRegex(ValueError, "decoded"):
+                panel.encode_snapshot(large)
+        with patch.object(panel_codec, "MAX_BYTES", 16):
+            with self.assertRaisesRegex(ValueError, "transfer"):
+                panel.encode_snapshot(large)
+
     def test_counters_include_archived_keys_and_render_without_paper(self):
         with tempfile.TemporaryDirectory() as work:
             db_path = Path(work) / "test.sqlite"

@@ -6,33 +6,22 @@ import argparse
 import hashlib
 import json
 import os
-import re
 import sqlite3
 import subprocess
 import tempfile
 import time
+import zlib
 from pathlib import Path
 from urllib.request import Request, urlopen
 
 from . import storage_codec, archive, checkpoint, combination_focus, combination_research, confluence_research, mechanism_research, short_history, positive_forward, conditional_paper, coverage, foundry, indicator_research, paper_admission, research as research_engine
 from .delivery import gh
+from .panel_codec import MAX_BYTES, decode_snapshot, encode_snapshot, panel_assets
 
 
 REPO = "evsayar33-oss/eaverse"
 RELEASE_URL = f"https://github.com/{REPO}/releases/tag/{checkpoint.TAG}"
 API = f"https://api.github.com/repos/{REPO}/releases/tags/{checkpoint.TAG}"
-ASSET = re.compile(r"paper-panel-([0-9]{12})-([0-9]{4})-([0-9a-f]{64})\.json")
-MAX_BYTES = 16 * 1024 * 1024
-
-
-def panel_assets(release):
-    return sorted(
-        (item for item in release["assets"]
-         if item.get("state", "uploaded") == "uploaded" and ASSET.fullmatch(item["name"])),
-        key=lambda item: item["name"], reverse=True,
-    )
-
-
 def short_monitor_summary(db):
     """Publish all active short-history experiments, with bounded old results."""
     current=short_history.summary(db)
@@ -138,17 +127,10 @@ def projection(db_path, report, run_url):
 def publish(db, report_path):
     report = json.loads(Path(report_path).read_text())
     payload = projection(db, report, os.environ["EAVERSE_EVIDENCE_URL"])
-    encoded = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
-    if len(encoded)>MAX_BYTES:
-        secondary=payload["research"].get("conditional_paper",{})
-        secondary["decisions_omitted_for_size"]=len(secondary.get("decisions",[]))
-        secondary["decisions"]=[]
-        payload["research"]["combination_coverage"]=[]
-        encoded=json.dumps(payload,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
+    encoded, suffix = encode_snapshot(payload)
     digest = hashlib.sha256(encoded).hexdigest()
-    name = f"paper-panel-{int(os.environ['GITHUB_RUN_NUMBER']):012}-{int(os.environ['GITHUB_RUN_ATTEMPT']):04}-{digest}.json"
-    if len(encoded) > MAX_BYTES:
-        raise ValueError("PAPER panel data exceeds its size limit")
+    name = f"paper-panel-{int(os.environ['GITHUB_RUN_NUMBER']):012}-{int(os.environ['GITHUB_RUN_ATTEMPT']):04}-{digest}{suffix}"
+    print(f"PAPER_PANEL_SNAPSHOT {suffix} bytes={len(encoded)} sha256={digest}", flush=True)
     repo = checkpoint.repository()
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / name
@@ -172,7 +154,7 @@ def publish(db, report_path):
 
 
 def read_url(url):
-    request = Request(url, headers={"User-Agent": "eaverse-paper-panel/1.0", "Accept": "application/json"})
+    request = Request(url, headers={"User-Agent": "eaverse-paper-panel/1.0", "Accept": "application/json, application/gzip"})
     with urlopen(request, timeout=12) as response:
         body = response.read(MAX_BYTES + 1)
     if len(body) > MAX_BYTES:
@@ -188,14 +170,9 @@ def read_public():
         name = item["name"]
         url = f"https://github.com/{REPO}/releases/download/{checkpoint.TAG}/{name}"
         try:
-            content = read_url(url)
-        except OSError:
+            return decode_snapshot(name, read_url(url))
+        except (OSError, ValueError, EOFError, zlib.error):
             continue
-        expected = ASSET.fullmatch(name).group(3)
-        if hashlib.sha256(content).hexdigest() == expected:
-            payload = json.loads(content)
-            if payload.get("schema") == 1 and isinstance(payload.get("entries"), list):
-                return payload
     raise ValueError("PAPER snapshot could not be downloaded or validated")
 
 
