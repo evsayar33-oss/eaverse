@@ -3,7 +3,8 @@ name: Autonomous research
 on:
   push:
     branches: [main]
-    paths: [".github/bootstrap-research", "eaverse/storage_codec.py", "eaverse/checkpoint.py"]
+    # Rebuild the panel immediately after a publisher repair, under the normal state lock.
+    paths: [".github/bootstrap-research", "eaverse/storage_codec.py", "eaverse/checkpoint.py", "eaverse/panel.py", "eaverse/panel_codec.py"]
   schedule:
     - cron: '43 * * * *'
   workflow_dispatch:
