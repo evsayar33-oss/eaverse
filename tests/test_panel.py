@@ -3,7 +3,9 @@ import hashlib
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from datetime import UTC, datetime
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,6 +13,7 @@ import pandas as pd
 from streamlit.testing.v1 import AppTest
 
 from eaverse import data, engine, indicator_research, metrics, panel, panel_codec, research
+from scripts import paper_incident_audit
 from test_research import market_frame
 
 
@@ -54,6 +57,28 @@ class PanelTests(unittest.TestCase):
             self.assertEqual(panel.read_public()["entries"], [{"sequence": 90}])
         with self.assertRaisesRegex(ValueError, "checksum"):
             panel.decode_snapshot(old, good + b" ")
+
+    def test_incident_audit_reads_latest_compressed_snapshot(self):
+        old, suffix = panel.encode_snapshot({"schema": 1, "entries": []})
+        old_name = self.asset_name(80, old, suffix)
+        obj = {"schema": 1, "entries": [{"sequence": 91, "asset": "US:TEST", "status": "active",
+                                         "data_paused": True, "progress": {"bars": 3}}],
+               "run_url": "newest"}
+        new = gzip.compress(json.dumps(obj).encode(), mtime=0)
+        new_name = self.asset_name(81, new, ".json.gz")
+        meta = {"assets": [{"name": old_name, "size": len(old)}, {"name": new_name, "size": len(new)}]}
+        def download(args, check):
+            self.assertTrue(check)
+            self.assertEqual(args[args.index("--pattern") + 1], new_name)
+            (Path(args[args.index("--dir") + 1]) / new_name).write_bytes(new)
+        output = StringIO()
+        with patch.dict("os.environ", {"GITHUB_REPOSITORY": "test/repo"}), \
+             patch.object(paper_incident_audit.subprocess, "check_output", return_value=json.dumps(meta)), \
+             patch.object(paper_incident_audit.subprocess, "run", side_effect=download), redirect_stdout(output):
+            paper_incident_audit.main()
+        self.assertIn('"run_url": "newest"', output.getvalue())
+        self.assertIn('"active_issues": 1', output.getvalue())
+        self.assertIn('"sequence": 91', output.getvalue())
 
     def test_encode_rejects_oversize_decoded_or_transfer(self):
         large = {"schema": 1, "entries": ["x" * 4096]}
