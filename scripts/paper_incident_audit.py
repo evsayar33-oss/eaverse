@@ -1,28 +1,28 @@
 """Read the latest validated public PAPER panel, never write research state."""
 import collections
-import hashlib
 import json
 import os
-import re
 import subprocess
 import tempfile
 from pathlib import Path
+
+from eaverse.panel_codec import MAX_BYTES, decode_snapshot, panel_assets
 
 def main():
     repo=os.environ["GITHUB_REPOSITORY"]
     tag="research-state-v1"
     metadata=json.loads(subprocess.check_output(["gh","api",f"repos/{repo}/releases/tags/{tag}"]))
-    pattern=re.compile(r"paper-panel-[0-9]{12}-[0-9]{4}-([0-9a-f]{64})\.json")
-    items=sorted((x for x in metadata["assets"] if pattern.fullmatch(x["name"])), key=lambda x:x["name"],reverse=True)
+    items=panel_assets(metadata)
     if not items:
         raise ValueError("no panel snapshot")
     item=items[0]
+    if item.get("size", 0) > MAX_BYTES:
+        raise ValueError("PAPER panel transfer exceeds its size limit")
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(["gh","release","download",tag,"-R",repo,"--pattern",item["name"],"--dir",tmp],check=True)
-        raw=(Path(tmp)/item["name"]).read_bytes()
-    if len(raw)>16*1024*1024 or hashlib.sha256(raw).hexdigest()!=pattern.fullmatch(item["name"]).group(1):
-        raise ValueError("panel size or checksum mismatch")
-    obj=json.loads(raw);native=obj.get("research",{}).get("conditional_paper",{})
+        with (Path(tmp)/item["name"]).open("rb") as f:
+            raw=f.read(MAX_BYTES+1)
+    obj=decode_snapshot(item["name"],raw);native=obj.get("research",{}).get("conditional_paper",{})
     active=[{"sequence":x["sequence"],"asset":x["asset"],"error":x.get("data_error"),"cursor":x.get("cursor"),
              "source":x.get("origin",{}).get("source"),"bars":(x.get("progress") or {}).get("bars",0)}
             for x in obj.get("entries",[]) if x.get("status")=="active" and x.get("data_paused")]
@@ -69,4 +69,3 @@ def main():
 
 if __name__=="__main__":
     main()
-
