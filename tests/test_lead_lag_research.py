@@ -31,3 +31,14 @@ class LeadLag(unittest.TestCase):
         s=market_frame(400);t=s.copy();s=s.iloc[:-20]
         frame=lab.matched(s,t)
         self.assertLess(frame.target_date.max(),t.index[-2])
+
+    def test_regimes_partition_frozen_validation(self):
+        s=market_frame(500)
+        r=lab.inspect_pair(s,s,10)
+        groups=r["validation_regimes"]["groups"]
+        self.assertEqual(sum(x["n"] for x in groups.values()),r["validation_n"])
+        self.assertAlmostEqual(sum(x["n"]*x["paired_excess"] for x in groups.values() if x["n"])/r["validation_n"],r["validation_excess"])
+        f=lab.matched(s,s)
+        changed=s.copy();changed.iloc[-30:,changed.columns.get_loc("close")]*=1.2
+        later=lab.matched(s,changed)
+        pd.testing.assert_series_equal(f.target_vol_ratio.iloc[:-30],later.target_vol_ratio.iloc[:-30])
