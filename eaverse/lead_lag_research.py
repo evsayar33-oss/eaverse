@@ -33,9 +33,26 @@ def matched(source,target):
     x["source_date"]=x.index
     y=pd.DataFrame({"future":t.open.shift(-2)/t.open.shift(-1)-1,
                     "control":np.sign(np.log(t.close/t.close.shift(3))),"target_date":t.index},index=t.index)
+    daily=np.log(t.close/t.close.shift(1))
+    vol20=daily.rolling(20,min_periods=20).std(ddof=0)
+    vol60=daily.rolling(60,min_periods=60).std(ddof=0)
+    y["target_vol_ratio"]=vol20/vol60.where(vol60>0)
     joined=pd.merge_asof(y.reset_index(drop=True),x.reset_index(drop=True),left_on="target_date",
                          right_on="source_date",direction="backward",allow_exact_matches=False,tolerance=MAX_STALENESS)
-    return joined.replace([np.inf,-np.inf],np.nan).dropna()
+    return joined.replace([np.inf,-np.inf],np.nan).dropna(subset=[
+        "future","control","target_date","source_date",*(f"lag{n}" for n in LAGS)])
+
+
+def regime_validation(frame, a, b, lag):
+    """Fixed, target-local volatility buckets, no new search or promotion."""
+    ratio=frame.target_vol_ratio.to_numpy()
+    buckets={"low":ratio<.8,"normal":(ratio>=.8)&(ratio<=1.25),
+             "high":ratio>1.25,"unavailable":~np.isfinite(ratio)}
+    return {name:{"n":int(mask.sum()),"active":int(np.count_nonzero(frame[f"lag{lag}"].to_numpy()[mask])),
+                  "mean_costed":float(a[mask].mean()) if mask.any() else None,
+                  "control_mean":float(b[mask].mean()) if mask.any() else None,
+                  "paired_excess":float((a-b)[mask].mean()) if mask.any() else None}
+            for name,mask in buckets.items()}
 
 
 def score(frame,lag,sign,cost_bps):
@@ -65,6 +82,8 @@ def inspect_pair(source,target,cost):
     return {"lag":lag,"sign":sign,"train_trials":len(trials),"train_n":len(train),"validation_n":len(validation),
             "train_end":str(train.target_date.iloc[-1].date()),"validation_start":str(validation.target_date.iloc[0].date()),
             "train_excess":excess,"validation_mean_costed":float(a.mean()),"validation_control_mean":float(b.mean()),
+            "validation_regimes":{"definition":"20/60 target daily log-return volatility; fixed thresholds 0.8/1.25",
+                                  "groups":regime_validation(validation,a,b,lag),"selection_unchanged":True},
             "validation_excess":float((a-b).mean()),"validation_active_marks":int(np.count_nonzero(validation[f"lag{lag}"])),
             "source_fingerprint":data.fingerprint(source),"target_fingerprint":data.fingerprint(target),
             "first_validation_source_date":str(validation.source_date.iloc[0].date()),
