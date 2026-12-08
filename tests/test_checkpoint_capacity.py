@@ -118,7 +118,8 @@ class CapacityTests(unittest.TestCase):
                 db.execute('CREATE TABLE evidence(payload TEXT)')
                 db.executemany('INSERT INTO evidence VALUES(?)',[(('a'*100000)+str(i),) for i in range(25)])
             target=root/'transfer';target.mkdir();before=C.file_digest(source)
-            candidate=C.smallest_archive(source,target,allow_zstd=True)
+            with patch.object(C.shutil,"disk_usage",return_value=Usage(14*G,4*G,10*G)):
+                candidate=C.smallest_archive(source,target,allow_zstd=True)
             self.assertEqual(C.file_digest(source),before)
             self.assertLessEqual(candidate.stat().st_size,(target/'state-packed').stat().st_size)
             self.assertTrue((target/'packed.sqlite.zst').exists())
