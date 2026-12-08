@@ -1,0 +1,18 @@
+name: Temel İşlem bağımsız araştırma kanıtı
+on:
+  pull_request:
+    paths: ['.github/workflows/temel_islem_evidence.yml']
+  push:
+    branches: [main]
+    paths: ['.github/workflows/temel_islem_evidence.yml']
+  workflow_dispatch:
+  schedule:
+    - cron: '38 4,16 * * *'
+permissions:
+  contents: read
+jobs:
+  evidence:
+    uses: evsayar33-oss/temel_islem/.github/workflows/evidence_bridge.yml@c85fbe4d043dd71146a5686501b877cebca6b17c
+    with:
+      bridge_ref: c85fbe4d043dd71146a5686501b877cebca6b17c
+      profile: research
