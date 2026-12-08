@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import indicator_scheduler, coverage_forward, coverage_sources, paper_recovery, storage_codec
+from . import indicator_scheduler, coverage_forward, coverage_sources, forward_priority, paper_recovery, storage_codec
 from . import capacity_policy, cohort, combination_focus, combination_research, confluence_research, conditional_paper, coverage, cross_asset_research, lead_lag_research, data, events, foundry, history_sources, indicator_research, mechanism_research, short_history, positive_forward, model_research, paper_admission, paper_archive, qualification, reference, research, universe
 
 
@@ -442,8 +442,13 @@ def process_native_backlog(db,market_names,aligned_panel,aligned_markets,dates,c
     try:
         forward_panel={**aligned_panel,**short_panel}
         source_wait=coverage_sources.sync(db,source_failures,forward_panel,now)
+        coverage_started=time.monotonic()
+        priority_result=forward_priority.run(db,short_panel,short_markets,dates,cutoffs,now)
         coverage_result=coverage_forward.run(db,forward_panel,{**aligned_markets,**short_markets},
-                       dates,cutoffs,now,seconds=25)
+                       dates,cutoffs,now,seconds=max(0,25-(time.monotonic()-coverage_started)))
+        coverage_result['short_history_priority']=priority_result
+        if priority_result:
+            print('SHORT_HISTORY_FORWARD_PRIORITY '+json.dumps(priority_result,sort_keys=True),flush=True)
         coverage_result['source_wait']=source_wait
     except Exception as exc:
         db.execute("ROLLBACK TO independent_catalog_cycle")
