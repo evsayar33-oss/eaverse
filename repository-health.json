@@ -1,48 +1,20 @@
 {
   "repository": "evsayar33-oss/eaverse",
-  "observed_at": "2026-12-08T18:28:11.887167+00:00",
+  "observed_at": "2026-12-09T21:00:20.012511+00:00",
   "metrics": {
-    "repository_bytes": 2014208,
+    "repository_bytes": 2132992,
     "cache_bytes": 0,
-    "artifact_bytes": 67746183,
-    "artifact_count": 179,
-    "release_count": 87,
-    "release_asset_bytes": 1178276953,
-    "checkpoint_compressed_bytes": 137155458,
-    "checkpoint_uncompressed_bytes": 1208418304
+    "artifact_bytes": 63822924,
+    "artifact_count": 190,
+    "release_count": 91,
+    "release_asset_bytes": 1264914301,
+    "checkpoint_compressed_bytes": 147787364,
+    "checkpoint_uncompressed_bytes": 1308471296
   },
   "alerts": [],
   "errors": [],
   "repaired": [],
   "archives": [
-    {
-      "id": 15525134745,
-      "tag": "evidence-archive-31050269"
-    },
-    {
-      "id": 15531101343,
-      "tag": "evidence-archive-31062202"
-    },
-    {
-      "id": 15556428094,
-      "tag": "evidence-archive-31112856"
-    },
-    {
-      "id": 15589807961,
-      "tag": "evidence-archive-31179615"
-    },
-    {
-      "id": 15592193171,
-      "tag": "evidence-archive-31184386"
-    },
-    {
-      "id": 15595295134,
-      "tag": "evidence-archive-31190590"
-    },
-    {
-      "id": 15596057587,
-      "tag": "evidence-archive-31192115"
-    },
     {
       "id": 15660853696,
       "tag": "evidence-archive-31321707"
@@ -126,6 +98,22 @@
     {
       "id": 16151833400,
       "tag": "evidence-archive-32303666"
+    },
+    {
+      "id": 16201791653,
+      "tag": "evidence-archive-32403583"
+    },
+    {
+      "id": 16218955781,
+      "tag": "evidence-archive-32437911"
+    },
+    {
+      "id": 16257100230,
+      "tag": "evidence-archive-32514200"
+    },
+    {
+      "id": 16301511658,
+      "tag": "evidence-archive-32603023"
     }
   ],
   "billing_quota": "unknown: account billing permission required",
@@ -137,7 +125,7 @@
     "status": "MATCHED",
     "families": {}
   },
-  "archive_candidates": 2,
+  "archive_candidates": 4,
   "archive_pending": 0,
   "workflow_states": {
     ".github/workflows/causal_discovery.yml": "active",
@@ -166,7 +154,7 @@
     "verified_at": "2026-12-04T16:41:16.730344+00:00",
     "bytes": 3754,
     "sha256": "cd2261fdce97403223173fd29191e9c7af23a867bbbbe2d10843063603e6cfde",
-    "eligible_count": 84
+    "eligible_count": 88
   },
   "operational_warning_budgets": {
     "repository_bytes": 734003200,
@@ -174,6 +162,6 @@
     "cache_bytes": 8589934592
   },
   "large_files": [],
-  "default_branch_commit_age_days": 0,
+  "default_branch_commit_age_days": 1,
   "status": "ok"
 }
