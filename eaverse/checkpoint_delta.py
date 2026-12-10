@@ -5,7 +5,7 @@ must match after reconstruction. Existing release assets are never modified.
 """
 from __future__ import annotations
 
-import gzip
+from . import checkpoint_delta_codec as stream_codec
 import hashlib
 import json
 from pathlib import Path
@@ -30,7 +30,7 @@ def exact(stream, n):
     return data
 
 
-def build(base, target, delta, *, block_size=4096, max_bytes=2**31-1):
+def build(base, target, delta, *, block_size=4096, max_bytes=2**31-1, codec='gzip'):
     """Content-addressed block reuse even when a block moves to a new offset."""
     base, target, delta = map(Path, (base, target, delta))
     if delta.exists():
@@ -55,7 +55,7 @@ def build(base, target, delta, *, block_size=4096, max_bytes=2**31-1):
     try:
         with delta.open('xb') as raw:
             created = True
-            with gzip.GzipFile(fileobj=raw, mode='wb', filename='', mtime=0, compresslevel=5) as out, target.open('rb') as f:
+            with stream_codec.writer(raw, codec, max_bytes) as out, target.open('rb') as f:
                 encoded = json.dumps(header, sort_keys=True, separators=(',', ':')).encode()
                 out.write(MAGIC + struct.pack('>I', len(encoded)) + encoded)
                 while data := f.read(block_size):
@@ -78,13 +78,13 @@ def build(base, target, delta, *, block_size=4096, max_bytes=2**31-1):
             'delta_bytes':delta.stat().st_size, 'base_unique_blocks':len(index)}
 
 
-def restore(base, delta, output, *, max_bytes):
+def restore(base, delta, output, *, max_bytes, codec='gzip'):
     base, delta, output = map(Path, (base, delta, output))
     if output.exists():
         raise FileExistsError(output)
     created = False
     try:
-        with gzip.open(delta, 'rb') as f, base.open('rb') as src:
+        with stream_codec.reader(delta, codec) as f, base.open('rb') as src:
             if exact(f, len(MAGIC)) != MAGIC:
                 raise ValueError('invalid delta magic')
             size = struct.unpack('>I', exact(f,4))[0]
@@ -120,18 +120,18 @@ def restore(base, delta, output, *, max_bytes):
     return {'bytes':n,'sha256':sha.hexdigest()}
 
 
-def benchmark(base, target, scratch, *, max_bytes, full_archive_bytes):
+def benchmark(base, target, scratch, *, max_bytes, full_archive_bytes, codec='gzip'):
     result=[]
     with tempfile.TemporaryDirectory(prefix='checkpoint-delta-',dir=scratch) as work:
         for bs in BLOCK_SIZES:
-            delta=Path(work)/f'delta-{bs}.gz'; output=Path(work)/f'restored-{bs}.sqlite'
-            start=time.monotonic(); row=build(base,target,delta,block_size=bs,max_bytes=max_bytes)
+            delta=Path(work)/f'delta-{bs}.{codec}'; output=Path(work)/f'restored-{bs}.sqlite'
+            start=time.monotonic(); row=build(base,target,delta,block_size=bs,max_bytes=max_bytes,codec=codec)
             row['build_seconds']=round(time.monotonic()-start,3)
-            start=time.monotonic(); proof=restore(base,delta,output,max_bytes=max_bytes)
+            start=time.monotonic(); proof=restore(base,delta,output,max_bytes=max_bytes,codec=codec)
             row['restore_seconds']=round(time.monotonic()-start,3)
             if proof['sha256'] != row['target_sha256'] or proof['bytes'] != row['target_bytes']:
                 raise ValueError('delta reconstruction mismatch')
-            row.update(status='EXACT_ROUNDTRIP_VERIFIED', full_archive_bytes=full_archive_bytes,
+            row.update(status='EXACT_ROUNDTRIP_VERIFIED', codec=codec, full_archive_bytes=full_archive_bytes,
                        delta_smaller_than_full=row['delta_bytes']<full_archive_bytes)
             result.append(row)
             delta.unlink();output.unlink()

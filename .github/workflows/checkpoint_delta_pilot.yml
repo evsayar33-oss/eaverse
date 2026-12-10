@@ -4,6 +4,8 @@ on:
     branches: ['fix/eaverse-content-delta-benchmark-20261210']
     paths:
       - 'eaverse/checkpoint_delta.py'
+      - 'eaverse/checkpoint_delta_codec.py'
+      - 'tests/test_checkpoint_delta_codec.py'
       - 'tests/test_checkpoint_delta.py'
       - '.github/workflows/checkpoint_delta_pilot.yml'
 permissions:
@@ -20,7 +22,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Offline exact delta regressions
-        run: python -m unittest discover -s tests -p test_checkpoint_delta.py -v
+        run: python -m unittest discover -s tests -p 'test_checkpoint_delta*.py' -v
       - name: Compare two pinned real immutable checkpoints without writing to GitHub
         env:
           GH_TOKEN: ${{ github.token }}
@@ -57,7 +59,7 @@ jobs:
                   with sqlite3.connect(dest.resolve().as_uri()+'?mode=ro',uri=True) as db:
                       if db.execute('PRAGMA quick_check').fetchone()[0]!='ok':raise ValueError('checkpoint integrity')
                   raw.append(dest)
-              for row in d.benchmark(*raw,root,max_bytes=limit,full_archive_bytes=expected[1][1]):
+              for row in d.benchmark(*raw,root,max_bytes=limit,full_archive_bytes=expected[1][1],codec='zstd'):
                   row.update(base_archive_bytes=expected[0][1],original_assets=[x[0] for x in expected])
-                  print('EAVERSE_EXACT_DELTA_PILOT '+json.dumps(row,sort_keys=True),flush=True)
+                  print('EAVERSE_EXACT_ZSTD_DELTA_PILOT '+json.dumps(row,sort_keys=True),flush=True)
           PY
