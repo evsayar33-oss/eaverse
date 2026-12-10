@@ -1,24 +1,20 @@
 {
   "repository": "evsayar33-oss/eaverse",
-  "observed_at": "2026-12-10T12:43:25.819719+00:00",
+  "observed_at": "2026-12-10T22:45:52.373092+00:00",
   "metrics": {
-    "repository_bytes": 2138112,
+    "repository_bytes": 2210816,
     "cache_bytes": 0,
-    "artifact_bytes": 67232385,
-    "artifact_count": 192,
-    "release_count": 94,
-    "release_asset_bytes": 1347358031,
-    "checkpoint_compressed_bytes": 155690588,
-    "checkpoint_uncompressed_bytes": 1386618880
+    "artifact_bytes": 67578181,
+    "artifact_count": 193,
+    "release_count": 95,
+    "release_asset_bytes": 1366584417,
+    "checkpoint_compressed_bytes": 157803425,
+    "checkpoint_uncompressed_bytes": 1404833792
   },
   "alerts": [],
   "errors": [],
   "repaired": [],
   "archives": [
-    {
-      "id": 15780075523,
-      "tag": "evidence-archive-31560151"
-    },
     {
       "id": 15825221092,
       "tag": "evidence-archive-31650442"
@@ -118,6 +114,10 @@
     {
       "id": 16399534128,
       "tag": "evidence-archive-32799068"
+    },
+    {
+      "id": 16421873892,
+      "tag": "evidence-archive-32843747"
     }
   ],
   "billing_quota": "unknown: account billing permission required",
@@ -131,23 +131,24 @@
   },
   "archive_plan": {
     "lookahead_days": 7.0,
-    "baseline_count": 3,
+    "baseline_count": 1,
     "early_selected": 0,
-    "selected_count": 3,
+    "selected_count": 1,
     "assumed_service_per_run": 20,
     "observed_cadence_days": 1.0,
     "service_basis": "BASELINE_ASSUMPTION",
     "projected_shortfall_before_action": 0,
     "required_today": 0,
     "applied": true,
-    "completed": 3,
+    "completed": 1,
     "early_archived": 0,
     "pending_selected": 0
   },
-  "archive_candidates": 3,
+  "archive_candidates": 1,
   "archive_pending": 0,
   "workflow_states": {
     ".github/workflows/causal_discovery.yml": "active",
+    ".github/workflows/checkpoint_delta_pilot.yml": "active",
     ".github/workflows/ci.yml": "active",
     ".github/workflows/coinbase_paper_probe.yml": "active",
     ".github/workflows/critical_incidents.yml": "active",
@@ -173,7 +174,7 @@
     "verified_at": "2026-12-04T16:41:16.730344+00:00",
     "bytes": 3754,
     "sha256": "cd2261fdce97403223173fd29191e9c7af23a867bbbbe2d10843063603e6cfde",
-    "eligible_count": 91
+    "eligible_count": 92
   },
   "operational_warning_budgets": {
     "repository_bytes": 734003200,
