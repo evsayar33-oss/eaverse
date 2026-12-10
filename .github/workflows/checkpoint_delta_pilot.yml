@@ -1,0 +1,63 @@
+name: Exact checkpoint delta pilot (READ ONLY)
+on:
+  push:
+    branches: ['fix/eaverse-content-delta-benchmark-20261210']
+    paths:
+      - 'eaverse/checkpoint_delta.py'
+      - 'tests/test_checkpoint_delta.py'
+      - '.github/workflows/checkpoint_delta_pilot.yml'
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Offline exact delta regressions
+        run: python -m unittest discover -s tests -p test_checkpoint_delta.py -v
+      - name: Compare two pinned real immutable checkpoints without writing to GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from eaverse import checkpoint_delta as d
+          from eaverse.checkpoint import checkpoint_stream, NAME, TAG, disk_capacity
+          import json, os, shutil, sqlite3, subprocess, tempfile
+          from pathlib import Path
+          expected=[
+              ('state-00000000000000000101-667d1bdd04d8dc9fb496a1fbb0ddadf3a24444d0052ea04b5a3f32b1df058522.sqlite.zst',153125079),
+              ('state-00000000000000000102-6a2581e0cb869cf4981c1eaedc134b3a211aa117c9844134107d97157eb53777.sqlite.zst',155690588),
+          ]
+          repo=os.environ['GITHUB_REPOSITORY']
+          with tempfile.TemporaryDirectory(prefix='eaverse-delta-pilot-',dir=os.environ['RUNNER_TEMP']) as tmp:
+              root=Path(tmp)
+              cap=disk_capacity(root/'base.sqlite')
+              limit=min(2**31-1,(cap['free_bytes']-cap['reserve_bytes']-sum(n for _,n in expected))//5)
+              if limit<=0:raise ValueError('insufficient measured scratch')
+              available=int(next(x.split()[1] for x in Path('/proc/meminfo').read_text().splitlines() if x.startswith('MemAvailable:')))*1024
+              if available<2*1024**3:raise ValueError('insufficient measured memory for bounded index')
+              raw=[]
+              for i,(name,size) in enumerate(expected):
+                  subprocess.run(['gh','release','download',TAG,'-R',repo,'--pattern',name,'--dir',tmp],check=True,timeout=120)
+                  p=root/name
+                  if p.stat().st_size!=size or d.digest(p)!=NAME.fullmatch(name).group(2):
+                      raise ValueError('pinned original checkpoint integrity mismatch')
+                  dest=root/f'checkpoint-{i}.sqlite'
+                  with checkpoint_stream(p) as src,dest.open('xb') as out:
+                      while block:=src.read(1024*1024):
+                          if out.tell()+len(block)>limit:raise ValueError('measured checkpoint pilot disk budget')
+                          out.write(block)
+                  with sqlite3.connect(dest.resolve().as_uri()+'?mode=ro',uri=True) as db:
+                      if db.execute('PRAGMA quick_check').fetchone()[0]!='ok':raise ValueError('checkpoint integrity')
+                  raw.append(dest)
+              for row in d.benchmark(*raw,root,max_bytes=limit,full_archive_bytes=expected[1][1]):
+                  row.update(base_archive_bytes=expected[0][1],original_assets=[x[0] for x in expected])
+                  print('EAVERSE_EXACT_DELTA_PILOT '+json.dumps(row,sort_keys=True),flush=True)
+          PY
