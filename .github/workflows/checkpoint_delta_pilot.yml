@@ -5,6 +5,8 @@ on:
     paths:
       - 'eaverse/checkpoint_delta.py'
       - 'eaverse/checkpoint_delta_codec.py'
+      - 'eaverse/checkpoint_delta_reader.py'
+      - 'tests/test_checkpoint_delta_reader.py'
       - 'tests/test_checkpoint_delta_codec.py'
       - 'tests/test_checkpoint_delta.py'
       - '.github/workflows/checkpoint_delta_pilot.yml'
@@ -23,6 +25,17 @@ jobs:
           python-version: '3.12'
       - name: Offline exact delta regressions
         run: python -m unittest discover -s tests -p 'test_checkpoint_delta*.py' -v
+      - name: Obtain exact independent Superlab reader (read-only)
+        run: |
+          set -euo pipefail
+          ROOT="$RUNNER_TEMP/qs-delta-reader"
+          PIN=095da53e3dc346f010fcecee2436fae8563de102
+          git init -q "$ROOT"
+          git -C "$ROOT" remote add origin https://github.com/evsayar33-oss/quant_superlab.git
+          git -C "$ROOT" fetch -q --depth=1 origin "$PIN"
+          git -C "$ROOT" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$ROOT" rev-parse HEAD)" = "$PIN"
+          python -m pip install 'numpy==2.3.5'
       - name: Compare two pinned real immutable checkpoints without writing to GitHub
         env:
           GH_TOKEN: ${{ github.token }}
@@ -31,7 +44,8 @@ jobs:
           python - <<'PY'
           from eaverse import checkpoint_delta as d
           from eaverse.checkpoint import checkpoint_stream, NAME, TAG, disk_capacity
-          import json, os, shutil, sqlite3, subprocess, tempfile
+          import json, os, shutil, sqlite3, subprocess, tempfile, sys
+          from eaverse import checkpoint_delta_reader as reader
           from pathlib import Path
           expected=[
               ('state-00000000000000000101-667d1bdd04d8dc9fb496a1fbb0ddadf3a24444d0052ea04b5a3f32b1df058522.sqlite.zst',153125079),
@@ -59,7 +73,23 @@ jobs:
                   with sqlite3.connect(dest.resolve().as_uri()+'?mode=ro',uri=True) as db:
                       if db.execute('PRAGMA quick_check').fetchone()[0]!='ok':raise ValueError('checkpoint integrity')
                   raw.append(dest)
-              for row in d.benchmark(*raw,root,max_bytes=limit,full_archive_bytes=expected[1][1],codec='zstd'):
-                  row.update(base_archive_bytes=expected[0][1],original_assets=[x[0] for x in expected])
-                  print('EAVERSE_EXACT_ZSTD_DELTA_PILOT '+json.dumps(row,sort_keys=True),flush=True)
+              delta=root/'target.delta.zst'; restored=root/'independent.sqlite'
+              row=d.build(raw[0],raw[1],delta,block_size=4096,max_bytes=limit,codec='zstd')
+              anchor=root/expected[0][0]
+              receipt={k:row[k] for k in ('block_size','base_bytes','base_sha256','target_bytes','target_sha256','delta_bytes')}
+              receipt.update(schema=reader.SCHEMA,base_archive_bytes=anchor.stat().st_size,
+                             base_archive_sha256=reader.digest(anchor),delta_sha256=reader.digest(delta))
+              sha=reader.restore_pair(anchor,delta,restored,receipt,max_bytes=limit)
+              if sha!=d.digest(raw[1]):raise ValueError('independent target mismatch')
+              sys.path.insert(0,str(Path(os.environ['RUNNER_TEMP'])/'qs-delta-reader'))
+              from research.portfolio_qualification.eaverse_coverage import inspect_db
+              original=inspect_db(raw[1]); reconstructed=inspect_db(restored)
+              if original!=reconstructed:raise ValueError('independent Superlab report mismatch')
+              print('EAVERSE_INDEPENDENT_DELTA_CONTRACT '+json.dumps({
+                  'status':'EXACT_DB_AND_SUPERLAB_REPORT_PARITY',
+                  'superlab_commit':'095da53e3dc346f010fcecee2436fae8563de102',
+                  'receipt':receipt,'full_archive_bytes':expected[1][1],
+                  'report_counts':original['counts'],'report_sha256':d.hashlib.sha256(json.dumps(original,sort_keys=True,allow_nan=False).encode()).hexdigest(),
+                  'central_lab_accept':False,'paper_approved':False,'live_allowed':False
+              },sort_keys=True),flush=True)
           PY
