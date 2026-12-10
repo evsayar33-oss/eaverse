@@ -75,7 +75,7 @@ class CapacityTests(unittest.TestCase):
             restored.write_bytes(gzip.decompress(chosen.read_bytes()))
             with sqlite3.connect(restored) as db:
                 self.assertEqual(codec.digest(db,"direction_checks","result","asset,id"),logical)
-            self.assertEqual(chosen.stat().st_size,min(f.stat().st_size for f in target.glob("state-*")))
+            self.assertEqual(list(target.iterdir()),[chosen])
 
     def test_transfer_skips_optional_copy_without_disk_headroom(self):
         import sqlite3
@@ -121,5 +121,9 @@ class CapacityTests(unittest.TestCase):
             with patch.object(C.shutil,"disk_usage",return_value=Usage(14*G,4*G,10*G)):
                 candidate=C.smallest_archive(source,target,allow_zstd=True)
             self.assertEqual(C.file_digest(source),before)
-            self.assertLessEqual(candidate.stat().st_size,(target/'state-packed').stat().st_size)
-            self.assertTrue((target/'packed.sqlite.zst').exists())
+            baseline=root/'baseline.gz'
+            C.gzip_archive(source,baseline,1024**2)
+            self.assertLessEqual(candidate.stat().st_size,baseline.stat().st_size)
+            self.assertEqual(list(target.iterdir()),[candidate])
+            with C.checkpoint_stream(candidate if candidate.suffix=='.zst' else baseline) as stream:
+                self.assertEqual(stream.read(),source.read_bytes())

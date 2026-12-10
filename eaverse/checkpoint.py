@@ -203,11 +203,11 @@ def smallest_archive(path,temp,*,allow_zstd=False):
     canonical=temp/"state-canonical"
     copy=temp/"canonical.sqlite"
     error=None
-    sizes={}
-    paths={}
+    from .checkpoint_candidates import ArchiveCandidates
+    pool=ArchiveCandidates()
+    sizes=pool.sizes
     def candidate(label,src,dst,encoder):
-        encoder(src,dst,disk_capacity(path)['max_archive_bytes'])
-        sizes[label]=dst.stat().st_size;paths[label]=dst
+        pool.add(label,src,dst,encoder,disk_capacity(path)['max_archive_bytes'])
     def optional_zstd(label,src):
         if not allow_zstd or not shutil.which('zstd'):return
         try:
@@ -242,10 +242,12 @@ def smallest_archive(path,temp,*,allow_zstd=False):
         copy.unlink(missing_ok=True)
     if not sizes:
         raise RuntimeError("no checkpoint archive fits measured capacity") from error
-    selected=min(sizes,key=sizes.get)
-    result=paths[selected]
+    selected=pool.best_label
+    result=pool.best
     print("CHECKPOINT_ARCHIVE "+json.dumps(dict(candidates_bytes=sizes,selected=selected,
-                                                archive_bytes=sizes[selected]),sort_keys=True),flush=True)
+                    archive_bytes=sizes[selected],
+                    max_completed_candidate_bytes=pool.max_completed_candidate_bytes,
+                    retained_candidate_bytes=sizes[selected]),sort_keys=True),flush=True)
     return result
 
 def save(path,*,allow_zstd=False):
