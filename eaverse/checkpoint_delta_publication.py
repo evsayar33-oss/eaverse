@@ -16,6 +16,7 @@ import zipfile
 
 GIB = 1024**3
 FULL = re.compile(r'state-([0-9]{20})-([0-9a-f]{64})\.sqlite\.zst')
+ANY_FULL = re.compile(r'state-([0-9]{20})-([0-9a-f]{64})\.sqlite\.(gz|zst)')
 PILOT = re.compile(r'delta-pilot-v1-([0-9a-f]{64})-([0-9a-f]{64})-([0-9a-f]{64})\.zip')
 PREFIX = 'delta-pilot-v1-'
 SCHEMA = 'EAVERSE.checkpoint.dual-pilot.v1'
@@ -65,6 +66,9 @@ def pack_bundle(root, manifest, delta):
         raise ValueError('delta file mismatch')
     raw=json.dumps(manifest,sort_keys=True,separators=(',',':'),allow_nan=False).encode()+b'\n'
     if len(raw)>16384:raise ValueError('manifest too large')
+    usage=shutil.disk_usage(root)
+    if delta.stat().st_size+65536>max(0,usage.free-max(GIB,usage.total//10)):
+        raise ValueError('dual-pilot bundle measured disk capacity')
     tmp=root/'new-pilot.zip'
     with zipfile.ZipFile(tmp,'x',compression=zipfile.ZIP_STORED) as z:
         z.writestr('manifest.json',raw);z.write(delta,'delta.zst')
@@ -87,6 +91,9 @@ def read_bundle(path, out):
         if validate_manifest(m)!=pin.groups()[:2]:raise ValueError('dual-pilot full pin mismatch')
         r=m['receipt']
         if z.getinfo('delta.zst').file_size!=r['delta_bytes']:raise ValueError('dual-pilot delta size')
+        usage=shutil.disk_usage(out.parent)
+        if r['delta_bytes']>max(0,usage.free-max(GIB,usage.total//10)):
+            raise ValueError('dual-pilot extraction measured disk capacity')
         created=False
         try:
             with z.open('delta.zst') as src,out.open('xb') as dst:
@@ -101,10 +108,10 @@ def read_bundle(path, out):
 def choose_pair(items):
     if pilot_assets(items):return None
     # Do not silently choose an older full checkpoint if the latest is gzip.
-    from .checkpoint import NAME
-    full=sorted((x for x in items if x.get('state','uploaded')=='uploaded' and NAME.fullmatch(x['name'])),key=lambda x:x['name'],reverse=True)
+    full=sorted((x for x in items if x.get('state','uploaded')=='uploaded' and ANY_FULL.fullmatch(x['name'])),key=lambda x:x['name'],reverse=True)
     if len(full)<2 or not all(FULL.fullmatch(x['name']) for x in full[:2]):return None
-    if int(FULL.fullmatch(full[0]['name']).group(1)) % 8:return None
+    # A normal run may publish twice (evidence and delivery receipts).
+    if int(FULL.fullmatch(full[0]['name']).group(1)) % 8 not in (0,1):return None
     if any(type(x.get('size')) is not int or not 0<x['size']<2*GIB for x in full[:2]):return None
     return full[1],full[0]
 

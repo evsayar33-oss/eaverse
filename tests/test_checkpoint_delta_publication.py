@@ -37,4 +37,14 @@ class PublicationTests(unittest.TestCase):
         with self.assertRaises(ValueError):p.protected_full_hashes([{'name':name},{'name':name}])
         self.assertEqual(p.protected_full_hashes([{'name':'ordinary.zip'}]),set())
 
+    def test_pair_uses_latest_and_two_publications_per_run(self):
+        def item(n,sha,suffix='zst'):
+            return {'name':f'state-{n:020}-{sha*64}.sqlite.{suffix}','size':1000,'state':'uploaded'}
+        a,b,c=item(7,'a'),item(8,'b'),item(9,'c')
+        self.assertEqual(p.choose_pair([a,b]),(a,b))
+        self.assertEqual(p.choose_pair([c,b,a]),(b,c))
+        self.assertIsNone(p.choose_pair([b,a,item(10,'d','gz')]))
+        self.assertIsNone(p.choose_pair([b,a,item(10,'d')]))
+        self.assertIsNone(p.choose_pair([a,b,{'name':p.PREFIX+'a'*64+'-'+'b'*64+'-'+'c'*64+'.zip'}]))
+
 if __name__=='__main__':unittest.main()
