@@ -291,8 +291,16 @@ def save(path,*,allow_zstd=False):
     reported_digest = newest[0].get("digest")
     if reported_digest and reported_digest != f"sha256:{sha}":
         raise ValueError("uploaded checkpoint digest mismatch")
+    # Never rotate away a full checkpoint that an independent delta pilot pins.
+    from .checkpoint_delta_publication import protected_full_hashes
+    try:
+        protected = protected_full_hashes(release()["assets"])
+    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
+        print("::warning::Delta pilot pin inventory unavailable; skipping normal rotation",flush=True)
+        return
     for old in newest[3:]:
-        gh("api", "--method", "DELETE", f"repos/{repository()}/releases/assets/{old['id']}")
+        if NAME.fullmatch(old["name"]).group(2) not in protected:
+            gh("api", "--method", "DELETE", f"repos/{repository()}/releases/assets/{old['id']}")
 
 
 if __name__ == "__main__":
