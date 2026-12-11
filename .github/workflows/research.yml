@@ -117,6 +117,10 @@ jobs:
           else
             python -m eaverse.checkpoint save --zstd
           fi
+      - name: Publish one bounded lossless delta compatibility pilot
+        if: success() && github.event_name == 'schedule'
+        continue-on-error: true
+        run: timeout 360s python -m eaverse.checkpoint_delta_publication
       - name: Surface publication failure after saving state
         if: always() && (steps.archival.outcome == 'failure' || steps.paper_panel.outcome == 'failure')
         run: exit 1
