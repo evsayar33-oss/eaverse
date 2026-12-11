@@ -1,15 +1,15 @@
 {
   "repository": "evsayar33-oss/eaverse",
-  "observed_at": "2026-12-11T21:08:41.594246+00:00",
+  "observed_at": "2026-12-11T23:32:15.467343+00:00",
   "metrics": {
-    "repository_bytes": 2277376,
+    "repository_bytes": 2313216,
     "cache_bytes": 0,
-    "artifact_bytes": 66813022,
-    "artifact_count": 193,
-    "release_count": 99,
-    "release_asset_bytes": 1469479322,
-    "checkpoint_compressed_bytes": 169129133,
-    "checkpoint_uncompressed_bytes": 1508102144
+    "artifact_bytes": 69774395,
+    "artifact_count": 195,
+    "release_count": 100,
+    "release_asset_bytes": 1495898812,
+    "checkpoint_compressed_bytes": 172090305,
+    "checkpoint_uncompressed_bytes": 1532375040
   },
   "alerts": [],
   "errors": [],
@@ -114,6 +114,10 @@
     {
       "id": 16537905798,
       "tag": "evidence-archive-33075811"
+    },
+    {
+      "id": 16578172568,
+      "tag": "evidence-archive-33156345"
     }
   ],
   "billing_quota": "unknown: account billing permission required",
@@ -127,20 +131,20 @@
   },
   "archive_plan": {
     "lookahead_days": 7.0,
-    "baseline_count": 2,
+    "baseline_count": 1,
     "early_selected": 0,
-    "selected_count": 2,
+    "selected_count": 1,
     "assumed_service_per_run": 20,
     "observed_cadence_days": 1.0,
     "service_basis": "BASELINE_ASSUMPTION",
     "projected_shortfall_before_action": 0,
     "required_today": 0,
     "applied": true,
-    "completed": 2,
+    "completed": 1,
     "early_archived": 0,
     "pending_selected": 0
   },
-  "archive_candidates": 2,
+  "archive_candidates": 1,
   "archive_pending": 0,
   "workflow_states": {
     ".github/workflows/causal_discovery.yml": "active",
@@ -170,7 +174,7 @@
     "verified_at": "2026-12-11T21:08:41.594246+00:00",
     "bytes": 4088,
     "sha256": "2a9b1ca4bb19256d019cd18c1fbd89dd9e808512681de8dcb9f751d8a5e121b4",
-    "eligible_count": 96
+    "eligible_count": 97
   },
   "operational_warning_budgets": {
     "repository_bytes": 734003200,
@@ -181,12 +185,12 @@
     "schema": 1,
     "samples": [
       {
-        "observed_at": "2026-12-11T21:08:41.594246+00:00",
+        "observed_at": "2026-12-11T23:32:15.467343+00:00",
         "metrics": {
-          "repository_bytes": 2277376,
+          "repository_bytes": 2313216,
           "cache_bytes": 0,
-          "artifact_bytes": 66813022,
-          "release_asset_bytes": 1469479322
+          "artifact_bytes": 69774395,
+          "release_asset_bytes": 1495898812
         }
       }
     ],
@@ -194,7 +198,7 @@
       "artifact_bytes": {
         "samples": 1,
         "intervals": 0,
-        "current_bytes": 66813022,
+        "current_bytes": 69774395,
         "warning_budget_bytes": 419430400,
         "basis": "INSUFFICIENT_HISTORY"
       },
@@ -208,14 +212,14 @@
       "release_asset_bytes": {
         "samples": 1,
         "intervals": 0,
-        "current_bytes": 1469479322,
+        "current_bytes": 1495898812,
         "warning_budget_bytes": null,
         "basis": "INSUFFICIENT_HISTORY"
       },
       "repository_bytes": {
         "samples": 1,
         "intervals": 0,
-        "current_bytes": 2277376,
+        "current_bytes": 2313216,
         "warning_budget_bytes": 734003200,
         "basis": "INSUFFICIENT_HISTORY"
       }
@@ -465,9 +469,9 @@
         "rows": [],
         "sha256": "f2651d21e291f666cc059b35e37ae65c8567cdc37593e4d7363963ec8430e634"
       },
-      "588045cec6b1b03cdb25bb2f3deaee47db7725b6": {
+      "9acdc055cb000cbd4330dafa0f73f9af20337ee9": {
         "rows": [],
-        "sha256": "61bd50085239a3f59922d454f1fd8e21a1116607bbe13e427d52da5e1001271e"
+        "sha256": "ee417703fa8a67df9a4c651e3966ea65ffb62cae9ade2bd0654f832a4be3dd11"
       },
       "d5906c4cce1f4a9ac93c274ad4721048df67f773": {
         "rows": [],
@@ -620,8 +624,8 @@
     }
   },
   "branch_tree_scan": {
-    "fetched": 4,
-    "reused": 94,
+    "fetched": 1,
+    "reused": 97,
     "incomplete": 0,
     "cached_heads": 98
   },
