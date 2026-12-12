@@ -244,3 +244,21 @@ class HourlyResearchTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+
+class CostResearchReviewTest(unittest.TestCase):
+    def test_base_review_never_reads_or_opens_sealed_holdout(self):
+        from eaverse.early_flow import cost_research_review
+        class Sealed(dict):
+            def get(self, key, *args):
+                if key=="untouched_holdout":
+                    raise AssertionError("sealed holdout accessed")
+                return super().get(key,*args)
+        base={"minimum_sample_satisfied":True,"mean_matched_lift_bps":5,
+              "mean_case_after_base_fees_bps":2,"mean_case_after_stressed_fees_bps":-1}
+        r=cost_research_review([{"id":"test","direction":"LONG_TIMING",
+                                 "holdout_opened_only_after_discovery_validation":False,
+                                 "folds":Sealed(discovery=base,validation=base)}])
+        self.assertEqual(r["leads"][0]["stress_2x_status"],"COST_SENSITIVE")
+        self.assertEqual(r["leads"][0]["holdout"],"SEALED")
+        self.assertFalse(r["trade_authorized"])
