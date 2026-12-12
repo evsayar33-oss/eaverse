@@ -1,4 +1,6 @@
 import sqlite3
+import json
+import warnings
 import unittest
 
 import numpy as np
@@ -37,6 +39,39 @@ class StatisticalModelResearchTests(unittest.TestCase):
         second = model_research.run_asset(db, "CRYPTO:TEST", market, bars)
         self.assertNotEqual(first["status"], "duplicate_not_counted")
         self.assertEqual(second["status"], "duplicate_not_counted")
+
+    def test_qlike_defined_values_unchanged(self):
+        p = np.array([.1, .2, .4])
+        actual = np.array([.15, .12, .5])
+        expected = round(float(np.mean(np.log(p*p) + actual*actual/(p*p))), 8)
+        self.assertEqual(model_research._qlike(p, actual), expected)
+
+    def test_qlike_undefined_never_fabricates_numeric_value(self):
+        for p in (np.array([0., .2]), np.array([np.nan, .2]), np.array([1e-300, .2])):
+            result = model_research._qlike_record(p, np.array([0., .1]))
+            self.assertIsNone(result["qlike"])
+            self.assertIn("UNDEFINED", result["qlike_status"])
+            json.dumps(result, allow_nan=False)
+
+    def test_flat_price_history_persists_without_inventing_qlike_or_promotion(self):
+        db = sqlite3.connect(":memory:")
+        db.executescript(engine.SCHEMA)
+        bars = self.bars()
+        for col in ("open", "high", "low", "close"):
+            bars[col] = 100.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            first = model_research.run_asset(db, "CRYPTO:FLAT", data.MARKETS[0], bars)
+        self.assertFalse(first["paper_eligible"])
+        row = db.execute("SELECT validated FROM attempts WHERE id=?", (first["id"],)).fetchone()
+        # The immutable attempt holds both the explicit null and the reason.
+        all_fields = db.execute("SELECT * FROM attempts WHERE id=?", (first["id"],)).fetchone()
+        result = json.loads(all_fields[-1])
+        self.assertIsNone(result["volatility"]["rolling_21_baseline"]["qlike"])
+        self.assertIn("UNDEFINED", result["volatility"]["rolling_21_baseline"]["qlike_status"])
+        self.assertFalse(result["trade_authorized"])
+        self.assertFalse(json.loads(row[0])["paper_eligible"])
+        self.assertEqual(model_research.run_asset(db, "CRYPTO:FLAT", data.MARKETS[0], bars)["status"], "duplicate_not_counted")
 
 
 if __name__ == "__main__":
