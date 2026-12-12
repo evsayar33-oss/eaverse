@@ -250,6 +250,49 @@ def smallest_archive(path,temp,*,allow_zstd=False):
                     retained_candidate_bytes=sizes[selected]),sort_keys=True),flush=True)
     return result
 
+def preferred_archive(path,temp,items,generation,*,allow_zstd=False):
+    """Measured fast path for recurring zstd winner; full search is fallback.
+
+    Only selects an exact verified full checkpoint. Every eighth generation
+    remeasures all encoders; a >25% size jump or missing headroom remeasures
+    immediately. No change to release format, evidence or restore priority.
+    """
+    if (not allow_zstd or not shutil.which("zstd") or not items or generation%8==0
+        or not items[0]["name"].endswith(".sqlite.zst")
+        or type(items[0].get("size")) is not int or items[0]["size"]<=0):
+        return None
+    from . import storage_codec
+    temp=Path(temp);copy=temp/"fast-canonical.sqlite";target=temp/"fast.sqlite.zst"
+    try:
+        count,estimated=storage_codec.expansion_estimate(path)
+        capacity=disk_capacity(path)
+        source=path
+        if count:
+            if capacity["free_bytes"]-capacity["reserve_bytes"]<3*estimated:
+                return None
+            with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True)) as src,closing(sqlite3.connect(copy)) as dst:
+                src.backup(dst)
+            proof=storage_codec.compact(copy,expand=True,vacuum_threshold=0)
+            if sum(v["changed"] for v in proof["tables"].values())!=count:
+                raise ValueError("fast canonical expansion count mismatch")
+            source=copy
+        zstd_archive(source,target,disk_capacity(path)["max_archive_bytes"])
+        if target.stat().st_size*4>items[0]["size"]*5:
+            target.unlink()
+            return None
+        print("CHECKPOINT_ARCHIVE "+json.dumps(dict(candidates_bytes={"canonical-zstd" if count else "packed-zstd":target.stat().st_size},
+              selected="canonical-zstd" if count else "packed-zstd",archive_bytes=target.stat().st_size,
+              mode="MEASURED_FAST_PATH",previous_archive_bytes=items[0]["size"],
+              remeasure_generation_interval=8),sort_keys=True),flush=True)
+        return target
+    except (OSError,ValueError,sqlite3.Error) as exc:
+        target.unlink(missing_ok=True)
+        print(f"::notice::Checkpoint fast path unavailable: {type(exc).__name__}",flush=True)
+        return None
+    finally:
+        copy.unlink(missing_ok=True)
+
+
 def save(path,*,allow_zstd=False):
     if not path.is_file():
         raise ValueError("checkpoint missing")
@@ -269,7 +312,9 @@ def save(path,*,allow_zstd=False):
     items = assets()
     generation = int(NAME.fullmatch(items[0]["name"]).group(1)) + 1 if items else 1
     with tempfile.TemporaryDirectory(dir=path.parent) as temp:
-        archive = smallest_archive(path,Path(temp),allow_zstd=allow_zstd)
+        archive = preferred_archive(path,Path(temp),items,generation,allow_zstd=allow_zstd)
+        if archive is None:
+            archive = smallest_archive(path,Path(temp),allow_zstd=allow_zstd)
         sha = file_digest(archive)
         if items and NAME.fullmatch(items[0]["name"]).group(2) == sha:
             return

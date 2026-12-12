@@ -109,6 +109,29 @@ class CapacityTests(unittest.TestCase):
             with self.assertRaises(OSError):C.zstd_archive(source,root/'too-small.sqlite.zst',1)
             self.assertFalse((root/'too-small.sqlite.zst').exists())
 
+    def test_preferred_archive_exact_and_periodic_full_search(self):
+        import shutil,sqlite3
+        if not shutil.which('zstd'):self.skipTest('zstd not installed')
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);source=root/'source.sqlite'
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE evidence(payload TEXT)")
+                db.execute("INSERT INTO evidence VALUES(?)",("unchanged "*10000,))
+            original=C.file_digest(source)
+            target=root/'transfer';target.mkdir()
+            previous=root/'prior.zst';C.zstd_archive(source,previous,1024**2)
+            items=[{"name":"state-00000000000000000001-"+"a"*64+".sqlite.zst","size":previous.stat().st_size}]
+            with patch.object(C.shutil,"disk_usage",return_value=Usage(14*G,4*G,10*G)):
+                chosen=C.preferred_archive(source,target,items,2,allow_zstd=True)
+                self.assertIsNotNone(chosen)
+                with C.checkpoint_stream(chosen) as stream:
+                    self.assertEqual(stream.read(),source.read_bytes())
+                chosen.unlink()
+                self.assertIsNone(C.preferred_archive(source,target,items,8,allow_zstd=True))
+                self.assertIsNone(C.preferred_archive(source,target,[{**items[0],"size":1}],3,allow_zstd=True))
+            self.assertEqual(C.file_digest(source),original)
+            self.assertEqual(list(target.iterdir()),[])
+
     def test_zstd_optional_selection_never_larger_than_gzip(self):
         import shutil,sqlite3
         if not shutil.which('zstd'):self.skipTest('zstd not installed')
