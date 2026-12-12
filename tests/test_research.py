@@ -92,7 +92,9 @@ class ResearchTests(unittest.TestCase):
         measured = {"pass": True, "net": .04, "drawdown": .07}
         with engine.connect(":memory:") as db, patch.object(
             research, "history_metrics", return_value={"pass": False}
-        ), patch.object(base_cost, "baseline_history_review", return_value=measured):
+        ), patch.object(base_cost, "baseline_history_review", return_value=measured), patch.object(
+            base_cost, "independent_audit", return_value="no_trades"
+        ):
             result = engine.discover(db, "CRYPTO:BTC-USD", market, bars, now, 3)
             self.assertIsNone(result["candidate"])
             review = result["research_cost_review"]["candidate"]

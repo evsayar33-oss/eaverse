@@ -28,3 +28,12 @@ def baseline_paper_review(bars, desired, start, stop, cost_bps):
         "baseline_1x": {**stats(returns, trades), "benchmark_net": stats(benchmark, 0)["net"]},
         "modelled_cost_not_observed_fills": True, "trade_authorized": False,
     }
+
+
+def independent_audit(bars, desired, index, cost_bps, periods):
+    """Check baseline fills and dates through the unchanged independent executor."""
+    from .reference import audit_validation
+
+    one_way = cost_bps / 2
+    metrics = _stress_history(bars, desired, index, one_way, periods)
+    return audit_validation(bars, desired, one_way, metrics)["status"]
