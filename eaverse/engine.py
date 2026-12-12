@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import base_cost, base_cost_forward, indicator_scheduler, coverage_forward, coverage_sources, forward_priority, paper_recovery, storage_codec
+from . import base_cost, base_cost_forward, native_base_cost, indicator_scheduler, coverage_forward, coverage_sources, forward_priority, paper_recovery, storage_codec
 from . import capacity_policy, cohort, combination_focus, combination_research, confluence_research, conditional_paper, coverage, cross_asset_research, lead_lag_research, data, events, foundry, history_sources, indicator_research, mechanism_research, short_history, positive_forward, model_research, paper_admission, paper_archive, qualification, reference, research, universe
 
 
@@ -99,6 +99,7 @@ def connect(path):
     db.executescript(positive_forward.SCHEMA)
     db.executescript(coverage_forward.SCHEMA)
     db.executescript(base_cost_forward.SCHEMA)
+    db.executescript(native_base_cost.SCHEMA)
     return db
 
 
@@ -551,7 +552,8 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
             stale_listing = listing_asof is None or listing_asof < (now.date() - timedelta(days=3)).isoformat()
             health(db, f"listings:{market.name}", "live listing catalog unavailable or stale" if stale_listing else None)
             selected = universe.queue(db, market, symbols, now.date(), asset_limit or universe.LIMITS[market.name])
-            priority=paper_admission.priority_assets(db,market.name,now.date()) + base_cost_forward.priority(db,market.name)
+            priority=(paper_admission.priority_assets(db,market.name,now.date())
+                      +base_cost_forward.priority(db,market.name)+native_base_cost.priority(db,market.name,now))
             active_symbols={r[0].split(":",1)[1] for r in db.execute(
                 "SELECT asset FROM paper WHERE status='active' AND asset LIKE ?",(market.name+":%",))}
             # Do not grow the normal scan budget. Queue old qualified ideas
@@ -738,7 +740,7 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
                         # when the frozen PAPER history cannot be reproduced.
                         db.execute("SAVEPOINT baseline_forward_observe")
                         try:
-                            base_cost_forward.advance(db, asset, market, bars, now)
+                            base_cost_forward.advance(db, asset, market, bars, datetime.now(UTC))
                         except Exception as exc:
                             db.execute("ROLLBACK TO baseline_forward_observe")
                             print(f"Base-cost shadow error for {asset}: {type(exc).__name__}",flush=True)
@@ -929,7 +931,7 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
                         candidate["forward_status"] = "central_evidence_unavailable"
                     else:
                         candidate["forward_status"] = base_cost_forward.register(
-                            db, asset, aligned_markets[asset], active_bars, now, json.loads(original["spec"]), key, candidate
+                            db, asset, aligned_markets[asset], active_bars, datetime.now(UTC), json.loads(original["spec"]), key, candidate
                         )
                 except Exception as exc:
                     db.execute("ROLLBACK TO baseline_forward_register")
@@ -989,6 +991,15 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
             db.execute("RELEASE conditional_native_cycle")
         report["conditional_paper"]={**conditional_paper.summary(db),"old_candidates_harvested":native_harvested,
             "new_candidates_harvested":native_new,"legacy_handoff":legacy_handoff,"risk_policy_migrated":native_migrated,"archive_recovery":native_archive_recovery,"this_run":native_result}
+        db.execute("SAVEPOINT native_baseline_lane")
+        try:
+            report["native_base_cost"] = native_base_cost.cycle(
+                db,first_technical,aligned_markets,aligned_panel,datetime.now(UTC))
+        except Exception as exc:
+            db.execute("ROLLBACK TO native_baseline_lane")
+            report["native_base_cost"] = {"status":"error","error":f"{type(exc).__name__}: {exc}"[:220]}
+        finally:
+            db.execute("RELEASE native_baseline_lane")
     report["new_coverage_debt_trials"] = db.execute("SELECT COUNT(*) FROM attempts WHERE version=? AND rowid>?", (coverage.VERSION, first_technical)).fetchone()[0]
     report["mechanism_research"]=mechanism_research.summary(db)
     report["short_history"]=short_history.summary(db)
