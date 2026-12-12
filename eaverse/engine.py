@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import base_cost, indicator_scheduler, coverage_forward, coverage_sources, forward_priority, paper_recovery, storage_codec
+from . import base_cost, base_cost_forward, indicator_scheduler, coverage_forward, coverage_sources, forward_priority, paper_recovery, storage_codec
 from . import capacity_policy, cohort, combination_focus, combination_research, confluence_research, conditional_paper, coverage, cross_asset_research, lead_lag_research, data, events, foundry, history_sources, indicator_research, mechanism_research, short_history, positive_forward, model_research, paper_admission, paper_archive, qualification, reference, research, universe
 
 
@@ -98,6 +98,7 @@ def connect(path):
     db.executescript(short_history.SCHEMA)
     db.executescript(positive_forward.SCHEMA)
     db.executescript(coverage_forward.SCHEMA)
+    db.executescript(base_cost_forward.SCHEMA)
     return db
 
 
@@ -368,25 +369,37 @@ def discover(db, asset, market, bars, now, budget):
         nominee = {"id": key, "spec": spec, "validation": validation}
         # PAPER nominations are durably persisted from attempts after the
         # central evidence review. Capacity must not silently discard a win.
-    # Select independently on 1× discovery before evaluating the already
-    # defined historical validation slice. Never feed this back into admission.
-    base_nominee = None
-    if base_candidates:
-        key, spec, _, review = min(base_candidates, key=lambda row: research.ranking_key(row[:3]))
+    # Select on 1× discovery before evaluating existing validation slices.
+    # Measure every discovery pass, within the original trial budget; avoid
+    # dropping the other qualifying rules simply because they were not first.
+    base_reviewed = []
+    for key, spec, _, review in sorted(base_candidates, key=lambda row: research.ranking_key(row[:3])):
         desired = research.target(bars, signals, spec, periods)
         validation_1x = base_cost.baseline_history_review(bars, desired, validation_index, market.cost_bps, periods)
+        if validation_1x["pass"]:
+            try:
+                validation_1x["execution_audit"] = base_cost.independent_audit(
+                    bars, desired, validation_index, market.cost_bps, periods
+                )
+            except Exception as exc:
+                validation_1x["execution_audit"] = f"audit_unavailable:{type(exc).__name__}"
         validation_2x = research.history_metrics(bars, desired, validation_index, market.cost_bps, periods)
         review["baseline_1x"]["validation"] = validation_1x
         review["stress_2x_validation_pass"] = bool(validation_2x["pass"])
         review["status"] = ("BASE_COST_DISCOVERY_VALIDATION_LEAD_NOT_VERIFIED"
                             if validation_1x["pass"] else "BASE_COST_VALIDATION_FAILED")
+        review["forward_status"] = ("pending_central_evidence_review" if validation_1x["pass"]
+                                    and validation_1x.get("execution_audit") == "matched" else "not_eligible")
         db.execute("""UPDATE direction_checks SET result=json_set(result, '$.research_cost_review', json(?))
                       WHERE asset=? AND id=? AND snapshot=?""",
                    (research.canonical(review), asset, key, snapshot))
-        base_nominee = {"id": key, **review}
+        base_reviewed.append({"id": key, **review})
     return {"new_trials": len(selected), "total_trials": len(records) + len(selected), "candidate": nominee,
             "research_cost_review": {"discovery_measured": len(selected), "discovery_passed": len(base_candidates),
-                                     "candidate": base_nominee, "trade_authorized": False},
+                                     "candidate": base_reviewed[0] if base_reviewed else None,
+                                     "candidates": [r for r in base_reviewed
+                                         if r["forward_status"] == "pending_central_evidence_review"],
+                                     "validation_measured": len(base_reviewed), "trade_authorized": False},
             "snapshot_sha256": snapshot, "from": date(bars.index[0]), "asof": asof,
             "paper_eligible": market.source in ("coinbase","yahoo"),
             "history":{"source":market.source,"bars":len(bars),"from":date(bars.index[0]),"through":asof,
@@ -538,7 +551,7 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
             stale_listing = listing_asof is None or listing_asof < (now.date() - timedelta(days=3)).isoformat()
             health(db, f"listings:{market.name}", "live listing catalog unavailable or stale" if stale_listing else None)
             selected = universe.queue(db, market, symbols, now.date(), asset_limit or universe.LIMITS[market.name])
-            priority=paper_admission.priority_assets(db,market.name,now.date())
+            priority=paper_admission.priority_assets(db,market.name,now.date()) + base_cost_forward.priority(db,market.name)
             active_symbols={r[0].split(":",1)[1] for r in db.execute(
                 "SELECT asset FROM paper WHERE status='active' AND asset LIKE ?",(market.name+":%",))}
             # Do not grow the normal scan budget. Queue old qualified ideas
@@ -723,6 +736,14 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
                             db.execute("DELETE FROM paper_data_issues WHERE asset=?", (asset,))
                         # Valid current bars can support independent research even
                         # when the frozen PAPER history cannot be reproduced.
+                        db.execute("SAVEPOINT baseline_forward_observe")
+                        try:
+                            base_cost_forward.advance(db, asset, market, bars, now)
+                        except Exception as exc:
+                            db.execute("ROLLBACK TO baseline_forward_observe")
+                            print(f"Base-cost shadow error for {asset}: {type(exc).__name__}",flush=True)
+                        finally:
+                            db.execute("RELEASE baseline_forward_observe")
                         result = discover(db, asset, market, bars, now, budget)
                         # Every successfully fetched asset gets role-aware research,
                         # independent of the single-asset generic combination focus.
@@ -890,6 +911,35 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
         events.write_daily(daily_report, daily_records)
     with db:
         report["superlab_qualification"] = qualification.review_new(db, first_technical, first_event)
+        for asset, outcome in report["assets"].items():
+            candidates = (outcome.get("research_cost_review") or {}).get("candidates", [])
+            active_bars = aligned_panel.get(asset)
+            if not candidates or active_bars is None:
+                continue
+            for candidate in candidates:
+                db.execute("SAVEPOINT baseline_forward_register")
+                try:
+                    key = candidate["id"]
+                    original = db.execute("""SELECT * FROM attempts WHERE version=? AND asset=? AND id=?""",
+                                          (research.VERSION,asset,key)).fetchone()
+                    receipt = (json.loads(original["discovered"]).get("superlab_receipt") or {}) if original else {}
+                    if receipt.get("status") == "INVALID_EVIDENCE" or original is None:
+                        candidate["forward_status"] = "central_evidence_rejected"
+                    elif os.getenv("GITHUB_ACTIONS") == "true" and not receipt:
+                        candidate["forward_status"] = "central_evidence_unavailable"
+                    else:
+                        candidate["forward_status"] = base_cost_forward.register(
+                            db, asset, aligned_markets[asset], active_bars, now, json.loads(original["spec"]), key, candidate
+                        )
+                except Exception as exc:
+                    db.execute("ROLLBACK TO baseline_forward_register")
+                    candidate["forward_status"] = f"registration_error:{type(exc).__name__}"
+                finally:
+                    db.execute("RELEASE baseline_forward_register")
+                db.execute("""UPDATE direction_checks
+                              SET result=json_set(result, '$.research_cost_review.forward_status', ?)
+                              WHERE asset=? AND id=?""",(candidate["forward_status"],asset,candidate["id"]))
+    
         new_nominations=paper_admission.seed(db)
         admissions=[]
         counts={}
@@ -942,6 +992,7 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
     report["new_coverage_debt_trials"] = db.execute("SELECT COUNT(*) FROM attempts WHERE version=? AND rowid>?", (coverage.VERSION, first_technical)).fetchone()[0]
     report["mechanism_research"]=mechanism_research.summary(db)
     report["short_history"]=short_history.summary(db)
+    report["base_cost_forward"]=base_cost_forward.summary(db)
     report["positive_forward"]=positive_forward.summary(db)
     report["positive_forward"]["new_handoffs"]=forward_handoffs+native_result.get("forward_research_handoffs",0)
     report["positive_forward"]["this_run"]=native_result.get("forward_research_outcomes",{})
