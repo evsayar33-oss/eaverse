@@ -317,16 +317,32 @@ def stats(net, trades):
 
 
 def history_metrics(bars, desired, index, cost_bps, periods=None):
+    """Preserve the historical 2× research and PAPER eligibility policy."""
+    return _history_metrics(bars, desired, index, 2 * cost_bps, periods)
+
+
+def baseline_history_review(bars, desired, index, cost_bps, periods):
+    """Observe the 1× case on identical dates without changing the existing gate."""
+    estimate = _history_metrics(bars, desired, index, cost_bps, periods)
+    return {
+        "net": estimate["net"], "benchmark_net": estimate["benchmark_net"],
+        "drawdown": estimate["drawdown"], "trades": estimate["trades"],
+        "profitable_folds": estimate["profitable_folds"], "risk_reason": estimate["risk_reason"],
+        "pass": bool(estimate["pass"] and estimate["net"] > estimate["benchmark_net"]),
+    }
+
+
+def _history_metrics(bars, desired, index, execution_cost_bps, periods=None):
     folds = np.array_split(np.arange(len(index)), POLICY["history_folds"])
     results = []
     for fold in folds:
         net, trades, _ = simulation(
-            bars, desired, index[fold[0]], index[fold[-1]], 2 * cost_bps, delay=2,
+            bars, desired, index[fold[0]], index[fold[-1]], execution_cost_bps, delay=2,
         )
         result = stats(net, trades)
         if periods is not None:
             start, end = index[fold[0]], index[fold[-1]]
-            benchmark, _, _ = simulation(bars, pd.Series(1.0, index=bars.index), start, end, 2 * cost_bps)
+            benchmark, _, _ = simulation(bars, pd.Series(1.0, index=bars.index), start, end, execution_cost_bps)
             result.update(metrics.describe(net, interval_exposure(desired, start, end, 2), periods))
             result.update({"start": start.date().isoformat(), "end": end.date().isoformat(),
                            "benchmark_net": stats(benchmark, 0)["net"]})
@@ -335,7 +351,7 @@ def history_metrics(bars, desired, index, cost_bps, periods=None):
     positive = sum(result["net"] > 0 for result in results)
     trades = sum(result["trades"] for result in results)
     drawdown = max(result["drawdown"] for result in results)
-    continuous,_,_=simulation(bars,desired,index[0],index[-1],2*cost_bps,delay=2)
+    continuous,_,_=simulation(bars,desired,index[0],index[-1],execution_cost_bps,delay=2)
     continuous_dates=bars.loc[index[0]:index[-1]].index[1:]
     risk=recovery_risk.measure(continuous.to_numpy(),continuous_dates,index[0])
     reason=recovery_risk.reason(risk)
@@ -397,3 +413,15 @@ def paper_metrics(bars, desired, start, stop, cost_bps, sequence, *, final=True,
              if "paper_max_drawdown" in selected else reason is None) and p_value <= alpha
     )
     return measurements, returns, benchmark
+
+
+def baseline_paper_review(bars, desired, start, stop, cost_bps):
+    """Read-only 1× measurement; it cannot change the frozen PAPER verdict."""
+    returns, trades, _ = simulation(bars, desired, start, stop, cost_bps, delay=PAPER_EXECUTION_DELAY)
+    benchmark, _, _ = simulation(bars, pd.Series(1.0, index=bars.index), start, stop, cost_bps)
+    return {
+        "policy": "BASE_COST_RESEARCH_V1", "baseline_one_way_bps": cost_bps,
+        "stress_one_way_bps": 2 * cost_bps,
+        "baseline_1x": {**stats(returns, trades), "benchmark_net": stats(benchmark, 0)["net"]},
+        "modelled_cost_not_observed_fills": True, "trade_authorized": False,
+    }

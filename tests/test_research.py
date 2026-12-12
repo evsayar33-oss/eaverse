@@ -73,6 +73,35 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(trades, 1)
         self.assertEqual(net.iloc[0], 0.0)
 
+    def test_baseline_paper_observes_same_cost_case_without_changing_original_gate(self):
+        bars = market_frame(8)
+        bars["open"] = [100.0] * len(bars)
+        desired = pd.Series(1.0, index=bars.index)
+        start, stop = bars.index[0], bars.index[-1]
+        baseline = research.baseline_paper_review(bars, desired, start, stop, 100)
+        stressed, _, _ = research.paper_metrics(bars, desired, start, stop, 100, 1, final=False)
+        self.assertAlmostEqual(baseline["baseline_1x"]["net"], .99 ** 2 - 1)
+        self.assertAlmostEqual(stressed["net"], .98 ** 2 - 1)
+        self.assertFalse(baseline["trade_authorized"])
+        self.assertNotIn("pass", baseline)
+
+    def test_discovery_records_1x_lead_even_when_existing_2x_gate_rejects(self):
+        bars = market_frame()
+        market = data.MARKETS[0]
+        now = datetime.now(UTC)
+        measured = {"pass": True, "net": .04, "drawdown": .07}
+        with engine.connect(":memory:") as db, patch.object(
+            research, "history_metrics", return_value={"pass": False}
+        ), patch.object(research, "baseline_history_review", return_value=measured):
+            result = engine.discover(db, "CRYPTO:BTC-USD", market, bars, now, 3)
+            self.assertIsNone(result["candidate"])
+            review = result["research_cost_review"]["candidate"]
+            self.assertEqual(review["status"], "BASE_COST_DISCOVERY_VALIDATION_LEAD_NOT_VERIFIED")
+            self.assertFalse(review["stress_2x_validation_pass"])
+            self.assertFalse(review["trade_authorized"])
+            self.assertIsNone(db.execute("SELECT validated FROM attempts WHERE id=?", (review["id"],)).fetchone()[0])
+            self.assertEqual(db.execute("SELECT count(*) FROM paper").fetchone()[0], 0)
+
     def test_missing_or_invalid_completed_bar_fails_source_validation(self):
         bars = market_frame()
         self.assertEqual(len(data.validate(bars, bars.index)), 800)

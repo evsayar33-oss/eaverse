@@ -243,6 +243,7 @@ def advance_paper(db, asset, bars):
         observed_opens = observed.loc[:stop].index[1:]
         progress = {
             "bars": days, "latest_open": date(stop), "stats": metrics,
+            "research_cost_review": research.baseline_paper_review(anchored, desired, row["start"], stop, row["cost"]),
             "curve": [{"date": row["start"], "strategy": 0.0, "benchmark": 0.0}] + [
                 {"date": date(day), "strategy": float(strategy), "benchmark": float(reference)}
                 for day, strategy, reference in zip(
@@ -323,11 +324,22 @@ def discover(db, asset, market, bars, now, budget):
     discovery_index = bars.index[200:discovery_end]
     signals = research.features(bars, [spec for _, spec in selected])
     candidates = []
+    base_candidates = []
     for key, spec in selected:
         desired = research.target(bars, signals, spec, periods)
         report = research.history_metrics(bars, desired, discovery_index, market.cost_bps)
         directions = research.direction_check(bars, desired, spec, signals, discovery_index, validation_index, market.cost_bps, periods)
         directions["source_asset"] = transfer_sources.get(key)
+        baseline = research.baseline_history_review(bars, desired, discovery_index, market.cost_bps, periods)
+        review = {
+            "policy": "BASE_COST_RESEARCH_V1", "baseline_one_way_bps": market.cost_bps,
+            "stress_one_way_bps": 2 * market.cost_bps, "baseline_1x": {"discovery": baseline},
+            "stress_2x_discovery_pass": bool(report["pass"]),
+            "modelled_cost_not_observed_fills": True, "trade_authorized": False,
+        }
+        directions["research_cost_review"] = review
+        if baseline["pass"]:
+            base_candidates.append((key, spec, baseline, review))
         db.execute("INSERT OR REPLACE INTO direction_checks VALUES (?,?,?,?)",
                    (asset,key,snapshot,research.canonical(directions)))
         family = ",".join(name for name, _ in spec["rules"])
@@ -356,7 +368,25 @@ def discover(db, asset, market, bars, now, budget):
         nominee = {"id": key, "spec": spec, "validation": validation}
         # PAPER nominations are durably persisted from attempts after the
         # central evidence review. Capacity must not silently discard a win.
+    # Select independently on 1× discovery before evaluating the already
+    # defined historical validation slice. Never feed this back into admission.
+    base_nominee = None
+    if base_candidates:
+        key, spec, _, review = min(base_candidates, key=lambda row: research.ranking_key(row[:3]))
+        desired = research.target(bars, signals, spec, periods)
+        validation_1x = research.baseline_history_review(bars, desired, validation_index, market.cost_bps, periods)
+        validation_2x = research.history_metrics(bars, desired, validation_index, market.cost_bps, periods)
+        review["baseline_1x"]["validation"] = validation_1x
+        review["stress_2x_validation_pass"] = bool(validation_2x["pass"])
+        review["status"] = ("BASE_COST_DISCOVERY_VALIDATION_LEAD_NOT_VERIFIED"
+                            if validation_1x["pass"] else "BASE_COST_VALIDATION_FAILED")
+        db.execute("""UPDATE direction_checks SET result=json_set(result, '$.research_cost_review', json(?))
+                      WHERE asset=? AND id=? AND snapshot=?""",
+                   (research.canonical(review), asset, key, snapshot))
+        base_nominee = {"id": key, **review}
     return {"new_trials": len(selected), "total_trials": len(records) + len(selected), "candidate": nominee,
+            "research_cost_review": {"discovery_measured": len(selected), "discovery_passed": len(base_candidates),
+                                     "candidate": base_nominee, "trade_authorized": False},
             "snapshot_sha256": snapshot, "from": date(bars.index[0]), "asof": asof,
             "paper_eligible": market.source in ("coinbase","yahoo"),
             "history":{"source":market.source,"bars":len(bars),"from":date(bars.index[0]),"through":asof,
