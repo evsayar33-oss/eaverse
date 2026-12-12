@@ -97,6 +97,7 @@ class ResearchTests(unittest.TestCase):
         ):
             result = engine.discover(db, "CRYPTO:BTC-USD", market, bars, now, 3)
             self.assertIsNone(result["candidate"])
+            self.assertEqual(result["research_cost_review"]["validation_measured"], 3)
             review = result["research_cost_review"]["candidate"]
             self.assertEqual(review["status"], "BASE_COST_DISCOVERY_VALIDATION_LEAD_NOT_VERIFIED")
             self.assertFalse(review["stress_2x_validation_pass"])
