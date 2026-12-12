@@ -345,6 +345,7 @@ def analyze(bars, manifests, symbol, captured_utc=None):
         ]),
         "policy": policy, "policy_sha256": hash_obj(policy),
         "hypothesis_count": NUM_HYPOTHESES,
+        "research_cost_review":early_flow.cost_research_review(reports),
         "decisions": dict(Counter(r["decision"] for r in reports)),
         "results": reports,
         "future_research_proposals": _next_work(reports, symbol),

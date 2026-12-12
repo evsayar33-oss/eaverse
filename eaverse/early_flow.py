@@ -268,6 +268,32 @@ def _evaluate_one(bars, feat, family, direction, horizon, split, *, open_holdout
     return result
 
 
+def cost_research_review(variants):
+    """Report base-cost research leads from already-open folds only."""
+    def passes(fold, metric):
+        return (fold.get("minimum_sample_satisfied") is True
+                and (fold.get(metric) or 0)>0 and (fold.get("mean_matched_lift_bps") or 0)>0)
+    base="mean_case_after_base_fees_bps"
+    stress="mean_case_after_stressed_fees_bps"
+    results=[]
+    for row in variants:
+        if row.get("direction")!="LONG_TIMING" and row.get("spec",{}).get("direction")!=1:
+            continue
+        folds=row["folds"]
+        early=(folds["discovery"],folds["validation"])
+        if not all(passes(x,base) for x in early):
+            continue
+        opened=row.get("holdout_opened_only_after_discovery_validation",
+                       row.get("holdout_opened_after_preselection",False))
+        hold=folds.get("untouched_holdout") if opened else None
+        results.append({"id":row["id"],"status":"BASE_COST_DISCOVERY_VALIDATION_LEAD_NOT_VERIFIED",
+                        "stress_2x_status":"POSITIVE" if all(passes(x,stress) for x in early) else "COST_SENSITIVE",
+                        "holdout":"BASE_COST_POSITIVE" if hold and passes(hold,base)
+                        else "NO_BASE_COST_PASS_PROVEN" if opened else "SEALED"})
+    return {"policy":"BASE_COST_RESEARCH_V1","trade_authorized":False,"paper_eligible":False,
+            "modelled_cost_not_observed_fills":True,"leads":results}
+
+
 def analyze(bars: pd.DataFrame, provenance: list, symbol: str, *, captured_utc: str|None=None):
     if symbol not in SYMBOLS:
         raise ValueError("unknown symbol")
@@ -351,6 +377,7 @@ def analyze(bars: pd.DataFrame, provenance: list, symbol: str, *, captured_utc: 
         "source_archive_digest":digest(source_summary),"source_zip_provenance":source_summary,
         "strategy_policy_hash":digest(policy),"policy":policy,
         "experiment_count":len(cases),"results":cases,
+        "research_cost_review":cost_research_review(cases),
         "counts_by_decision":dict(Counter(x["decision"] for x in cases)),
         "original_source_revisions_pit_verified":False,
         "independent_venue_validated":False,
