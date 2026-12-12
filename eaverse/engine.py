@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import indicator_scheduler, coverage_forward, coverage_sources, forward_priority, paper_recovery, storage_codec
+from . import base_cost, indicator_scheduler, coverage_forward, coverage_sources, forward_priority, paper_recovery, storage_codec
 from . import capacity_policy, cohort, combination_focus, combination_research, confluence_research, conditional_paper, coverage, cross_asset_research, lead_lag_research, data, events, foundry, history_sources, indicator_research, mechanism_research, short_history, positive_forward, model_research, paper_admission, paper_archive, qualification, reference, research, universe
 
 
@@ -243,7 +243,7 @@ def advance_paper(db, asset, bars):
         observed_opens = observed.loc[:stop].index[1:]
         progress = {
             "bars": days, "latest_open": date(stop), "stats": metrics,
-            "research_cost_review": research.baseline_paper_review(anchored, desired, row["start"], stop, row["cost"]),
+            "research_cost_review": base_cost.baseline_paper_review(anchored, desired, row["start"], stop, row["cost"]),
             "curve": [{"date": row["start"], "strategy": 0.0, "benchmark": 0.0}] + [
                 {"date": date(day), "strategy": float(strategy), "benchmark": float(reference)}
                 for day, strategy, reference in zip(
@@ -330,7 +330,7 @@ def discover(db, asset, market, bars, now, budget):
         report = research.history_metrics(bars, desired, discovery_index, market.cost_bps)
         directions = research.direction_check(bars, desired, spec, signals, discovery_index, validation_index, market.cost_bps, periods)
         directions["source_asset"] = transfer_sources.get(key)
-        baseline = research.baseline_history_review(bars, desired, discovery_index, market.cost_bps, periods)
+        baseline = base_cost.baseline_history_review(bars, desired, discovery_index, market.cost_bps, periods)
         review = {
             "policy": "BASE_COST_RESEARCH_V1", "baseline_one_way_bps": market.cost_bps,
             "stress_one_way_bps": 2 * market.cost_bps, "baseline_1x": {"discovery": baseline},
@@ -374,7 +374,7 @@ def discover(db, asset, market, bars, now, budget):
     if base_candidates:
         key, spec, _, review = min(base_candidates, key=lambda row: research.ranking_key(row[:3]))
         desired = research.target(bars, signals, spec, periods)
-        validation_1x = research.baseline_history_review(bars, desired, validation_index, market.cost_bps, periods)
+        validation_1x = base_cost.baseline_history_review(bars, desired, validation_index, market.cost_bps, periods)
         validation_2x = research.history_metrics(bars, desired, validation_index, market.cost_bps, periods)
         review["baseline_1x"]["validation"] = validation_1x
         review["stress_2x_validation_pass"] = bool(validation_2x["pass"])

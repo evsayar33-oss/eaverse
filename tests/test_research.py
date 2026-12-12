@@ -8,7 +8,7 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 
-from eaverse import checkpoint, data, delivery, engine, research
+from eaverse import base_cost, checkpoint, data, delivery, engine, research
 
 
 def market_frame(size=800):
@@ -78,7 +78,7 @@ class ResearchTests(unittest.TestCase):
         bars["open"] = [100.0] * len(bars)
         desired = pd.Series(1.0, index=bars.index)
         start, stop = bars.index[0], bars.index[-1]
-        baseline = research.baseline_paper_review(bars, desired, start, stop, 100)
+        baseline = base_cost.baseline_paper_review(bars, desired, start, stop, 100)
         stressed, _, _ = research.paper_metrics(bars, desired, start, stop, 100, 1, final=False)
         self.assertAlmostEqual(baseline["baseline_1x"]["net"], .99 ** 2 - 1)
         self.assertAlmostEqual(stressed["net"], .98 ** 2 - 1)
@@ -92,7 +92,7 @@ class ResearchTests(unittest.TestCase):
         measured = {"pass": True, "net": .04, "drawdown": .07}
         with engine.connect(":memory:") as db, patch.object(
             research, "history_metrics", return_value={"pass": False}
-        ), patch.object(research, "baseline_history_review", return_value=measured):
+        ), patch.object(base_cost, "baseline_history_review", return_value=measured):
             result = engine.discover(db, "CRYPTO:BTC-USD", market, bars, now, 3)
             self.assertIsNone(result["candidate"])
             review = result["research_cost_review"]["candidate"]
