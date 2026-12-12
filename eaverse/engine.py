@@ -388,14 +388,8 @@ def discover(db, asset, market, bars, now, budget):
         review["stress_2x_validation_pass"] = bool(validation_2x["pass"])
         review["status"] = ("BASE_COST_DISCOVERY_VALIDATION_LEAD_NOT_VERIFIED"
                             if validation_1x["pass"] else "BASE_COST_VALIDATION_FAILED")
-        db.execute("SAVEPOINT baseline_forward_register")
-        try:
-            review["forward_status"] = base_cost_forward.register(db, asset, market, bars, now, spec, key, review)
-        except Exception as exc:
-            db.execute("ROLLBACK TO baseline_forward_register")
-            review["forward_status"] = f"registration_error:{type(exc).__name__}"
-        finally:
-            db.execute("RELEASE baseline_forward_register")
+        review["forward_status"] = ("pending_central_evidence_review" if validation_1x["pass"]
+                                    and validation_1x.get("execution_audit") == "matched" else "not_eligible")
         db.execute("""UPDATE direction_checks SET result=json_set(result, '$.research_cost_review', json(?))
                       WHERE asset=? AND id=? AND snapshot=?""",
                    (research.canonical(review), asset, key, snapshot))
@@ -914,6 +908,36 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
         events.write_daily(daily_report, daily_records)
     with db:
         report["superlab_qualification"] = qualification.review_new(db, first_technical, first_event)
+        for asset, outcome in report["assets"].items():
+            candidate = (outcome.get("research_cost_review") or {}).get("candidate")
+            if not candidate or candidate["forward_status"] != "pending_central_evidence_review":
+                continue
+            active_bars = aligned_panel.get(asset)
+            if active_bars is None:
+                continue
+            db.execute("SAVEPOINT baseline_forward_register")
+            try:
+                key = candidate["id"]
+                original = db.execute("""SELECT * FROM attempts WHERE version=? AND asset=? AND id=?""",
+                                      (research.VERSION,asset,key)).fetchone()
+                receipt = (json.loads(original["discovered"]).get("superlab_receipt") or {}) if original else {}
+                if receipt.get("status") == "INVALID_EVIDENCE" or original is None:
+                    candidate["forward_status"] = "central_evidence_rejected"
+                elif os.getenv("GITHUB_ACTIONS") == "true" and not receipt:
+                    candidate["forward_status"] = "central_evidence_unavailable"
+                else:
+                    candidate["forward_status"] = base_cost_forward.register(
+                        db, asset, aligned_markets[asset], active_bars, now, json.loads(original["spec"]), key, candidate
+                    )
+            except Exception as exc:
+                db.execute("ROLLBACK TO baseline_forward_register")
+                candidate["forward_status"] = f"registration_error:{type(exc).__name__}"
+            finally:
+                db.execute("RELEASE baseline_forward_register")
+            db.execute("""UPDATE direction_checks
+                          SET result=json_set(result, '$.research_cost_review.forward_status', ?)
+                          WHERE asset=? AND id=?""",(candidate["forward_status"],asset,candidate["id"]))
+
         new_nominations=paper_admission.seed(db)
         admissions=[]
         counts={}
