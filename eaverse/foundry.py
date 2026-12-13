@@ -392,6 +392,9 @@ def run_asset(db,asset,market,bars,deadline=None):
                     result[key]={"status":"blocked_history","position":offset}
                     continue
                 db.execute('DELETE FROM foundry_frozen WHERE asset=? AND timeframe=? AND lane=? AND position=?',frozen_args)
+                # The durable evaluated trial contains lineage; this table only
+                # freezes a pending candidate across insufficient-history retries.
+                db.execute('DELETE FROM foundry_lineage WHERE asset=? AND timeframe=? AND lane=? AND position=?',frozen_args)
                 if db.execute("SELECT 1 FROM attempts WHERE version=? AND asset=? AND id=?",(VERSION,asset,ident)).fetchone():
                     if new:
                         db.execute("INSERT OR REPLACE INTO coverage_cursor VALUES (?,?,?,?,?)",(*args,pos+1))
