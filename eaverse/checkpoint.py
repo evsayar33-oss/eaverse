@@ -314,6 +314,26 @@ def download_exact(item,dest,workspace):
         p.replace(dest)
 
 
+def verify_published_checkpoint(selected, local, sha, workspace, scratch):
+    """Prove the new remote generation before retiring redundant snapshots.
+
+    Metadata digest plus exact size is sufficient for full archives. Missing
+    digest requires bounded independent readback; deltas always use readback.
+    """
+    item=selected["asset"]
+    if selected["sha256"]!=sha or item["size"]!=local.stat().st_size:
+        raise ValueError("published checkpoint identity mismatch")
+    digest=item.get("digest")
+    if digest and digest!=f"sha256:{sha}":
+        raise ValueError("uploaded checkpoint digest mismatch")
+    if selected["kind"]=="delta" or not digest:
+        readback=Path(scratch)/"remote-checkpoint.readback"
+        download_exact(item,readback,workspace)
+        if file_digest(readback)!=sha:
+            raise ValueError("published checkpoint readback mismatch")
+        readback.unlink()
+
+
 def delta_candidate(full_archive,anchor,generation,temp,workspace):
     """Optional one-hop delta; exact verified full archive remains fallback.
     No delta is used when cost, measured disk or compression is unfavorable.
@@ -416,11 +436,8 @@ def save(path,*,allow_zstd=False,allow_delta=False):
             if attempt == 3:
                 raise RuntimeError("checkpoint upload was not confirmed") from upload_error
             time.sleep(2 ** attempt)
-        reported_digest=selected["asset"].get("digest")
-        if reported_digest and reported_digest!=f"sha256:{sha}":raise ValueError("uploaded checkpoint digest mismatch")
+        verify_published_checkpoint(selected,asset_path,sha,path,temp)
         if is_delta:
-            readback=Path(temp)/"remote-delta.zip";download_exact(selected["asset"],readback,path)
-            if file_digest(readback)!=sha:raise ValueError("published delta readback mismatch")
             print("CHECKPOINT_DELTA_PUBLISHED "+json.dumps({"generation":generation,"name":asset_path.name,"bytes":asset_path.stat().st_size},sort_keys=True),flush=True)
     # Never rotate away a full checkpoint that an independent delta pilot pins.
     from .checkpoint_delta_publication import protected_full_hashes
