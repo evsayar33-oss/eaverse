@@ -1,0 +1,65 @@
+name: Real checkpoint generation protocol proof (READ ONLY)
+on:
+  push:
+    branches: ['fix/checkpoint-generation-v2-*']
+    paths: ['eaverse/checkpoint.py','eaverse/checkpoint_generation.py','tests/test_checkpoint_generation.py','.github/workflows/checkpoint_generation_pilot.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch independently pinned Superlab generation reader
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/qs-generation-reader"
+          git init -q "$root"
+          git -C "$root" remote add origin https://github.com/evsayar33-oss/quant_superlab.git
+          git -C "$root" fetch -q --depth 1 origin a7211f3a520006cf31e29284d9e87faea3bdba84
+          git -C "$root" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$root" rev-parse HEAD)" = a7211f3a520006cf31e29284d9e87faea3bdba84
+          echo "PYTHONPATH=$root:$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+      - name: Verify actual latest full pair with both independent readers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import json,shutil,tempfile
+          from pathlib import Path
+          from eaverse import checkpoint as c,checkpoint_generation as g
+          from research.portfolio_qualification import eaverse_generation as independent,eaverse_coverage as coverage
+          a=c.assets()[:2]
+          if len(a)!=2 or not all(x["name"].endswith(".zst") for x in a):raise ValueError("two exact current zstd full checkpoints required")
+          target,anchor=a
+          n=int(c.NAME.fullmatch(target["name"]).group(1))
+          with tempfile.TemporaryDirectory() as d:
+              root=Path(d);full=root/"target.zst";workspace=root/"work.sqlite"
+              c.download_exact(target,full,workspace)
+              if c.file_digest(full)!=c.NAME.fullmatch(target["name"]).group(2):raise ValueError("target digest")
+              bundle=c.delta_candidate(full,anchor,n,root,workspace)
+              if bundle is None:
+                  print("GENERATION_PROTOCOL_PROOF "+json.dumps({"status":"FULL_FALLBACK","full_bytes":full.stat().st_size,"source":target["name"]}))
+              else:
+                  selected=independent.select([anchor,{"name":bundle.name,"size":bundle.stat().st_size}])
+                  def download(item,path):
+                      if item["name"]==bundle.name:shutil.copyfile(bundle,path)
+                      else:c.download_exact(item,path,workspace)
+                  restored=root/"independent.sqlite"
+                  sha=independent.restore_delta(selected,restored,download,max_bytes=c.disk_capacity(workspace)["max_working_ledger_bytes"])
+                  original=root/"original.sqlite"
+                  cap=c.disk_capacity(workspace)["max_working_ledger_bytes"]
+                  with c.checkpoint_stream(full) as src,original.open("xb") as out:
+                      while block:=src.read(1024*1024):
+                          if out.tell()+len(block)>cap:raise ValueError("original expansion capacity")
+                          out.write(block)
+                  if sha!=c.file_digest(original) or coverage.inspect_db(restored)!=coverage.inspect_db(original):raise ValueError("independent parity")
+                  print("GENERATION_PROTOCOL_PROOF "+json.dumps({"status":"EXACT_INDEPENDENT_MATCH","generation":n,"bundle_bytes":bundle.stat().st_size,"full_bytes":full.stat().st_size,"target_sha256":sha,"remote_state_changed":False},sort_keys=True))
+          PY
