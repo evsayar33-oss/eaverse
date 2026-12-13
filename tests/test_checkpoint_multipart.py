@@ -1,9 +1,22 @@
 import tempfile,unittest,sqlite3,shutil
 from pathlib import Path
 from unittest.mock import patch
-from eaverse import checkpoint_multipart as m
+from eaverse import checkpoint, checkpoint_multipart as m
 
 class MultipartTests(unittest.TestCase):
+    def test_workflow_uses_opt_in_multipart_cli(self):
+        with patch.object(checkpoint, "save") as save:
+            checkpoint.main(["save", "--zstd", "--multipart"])
+            save.assert_called_once_with(Path("runtime/research.sqlite"), allow_zstd=True,
+                                         allow_delta=False, allow_multipart=True)
+        with patch.object(checkpoint, "save") as save:
+            checkpoint.main(["save", "--zstd", "--delta"])
+            save.assert_called_once_with(Path("runtime/research.sqlite"), allow_zstd=True,
+                                         allow_delta=True, allow_multipart=False)
+        with patch.object(checkpoint, "restore") as restore:
+            checkpoint.main(["restore"])
+            restore.assert_called_once_with(Path("runtime/research.sqlite"))
+
     def test_exact_restore_and_fail_closed(self):
         with tempfile.TemporaryDirectory() as d,patch.object(m,'headroom',return_value=10*m.GIB):
             root=Path(d);db=root/'a.sqlite'

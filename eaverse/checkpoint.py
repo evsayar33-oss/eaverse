@@ -531,12 +531,17 @@ def save(path,*,allow_zstd=False,allow_delta=False,allow_multipart=False):
         gh("api","--method","DELETE",f"repos/{repository()}/releases/assets/{old['id']}")
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["restore", "save"])
     parser.add_argument("--db", type=Path, default=Path("runtime/research.sqlite"))
     parser.add_argument('--zstd',action='store_true',help='allow verified smaller zstd transfer encoding')
     parser.add_argument("--delta",action="store_true",help="allow exact verified one-hop delta publication")
-    args=parser.parse_args()
+    parser.add_argument("--multipart", action="store_true", help="allow verified manifest-last multipart fallback")
+    args=parser.parse_args(argv)
     if args.action=="restore":restore(args.db)
     else:save(args.db,allow_zstd=args.zstd,allow_delta=args.delta,allow_multipart=args.multipart)
+
+
+if __name__ == "__main__":
+    main()
