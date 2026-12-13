@@ -69,9 +69,13 @@ class GuardianTests(unittest.TestCase):
             self.assertEqual(guardian.repair_inactivity('a/b', workflows, True), ['disabled_inactivity'])
             self.assertEqual(api.call_count, 3)
             self.assertEqual(api.call_args_list[1].args, ('repos/a/b/actions/workflows/2/enable', 'PUT'))
+        self.assertEqual(workflows[2]['state'], 'active')
+        workflows[2]['state']='disabled_inactivity'
         with patch.object(guardian, 'api', return_value={'state':'disabled_manually'}) as api:
             self.assertEqual(guardian.repair_inactivity('a/b', workflows, True), [])
             self.assertEqual(api.call_count, 1)
+        self.assertEqual(workflows[2]['state'], 'disabled_manually')
+        workflows[2]['state']='disabled_inactivity'
         with patch.object(guardian, 'api', side_effect=[{'state':'disabled_inactivity'}, {}, {'state':'disabled_inactivity'}]):
             with self.assertRaises(RuntimeError):
                 guardian.repair_inactivity('a/b', workflows, True)
