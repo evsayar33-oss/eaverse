@@ -56,6 +56,24 @@ def _stationary_accuracy_p(diff, simulations=400, mean_block=10, seed=41):
     return round((extreme + 1) / (simulations + 1), 6)
 
 
+def _qlike(forecast, actual):
+    """QLIKE is undefined for zero variance; never invent a positive floor."""
+    p = np.asarray(forecast, dtype=float)
+    y = np.asarray(actual, dtype=float)
+    if not len(p) or not np.isfinite(p).all() or not np.isfinite(y).all() or np.any(p <= 0):
+        return None
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore", under="ignore"):
+        result = float(np.mean(np.log(p * p) + y * y / (p * p)))
+    return round(result, 8) if math.isfinite(result) else None
+
+
+def _qlike_record(forecast, actual):
+    value = _qlike(forecast, actual)
+    return {"qlike": value} if value is not None else {
+        "qlike": None, "qlike_status": "UNDEFINED_NONPOSITIVE_OR_NONFINITE_VARIANCE"
+    }
+
+
 def analyze(bars):
     close = bars.close.astype(float)
     r = np.log(close).diff()
@@ -98,7 +116,7 @@ def analyze(bars):
     naive = Xte.vol21.to_numpy()
     actual = yte.to_numpy()
     mae = lambda p: float(np.mean(np.abs(p - actual)))
-    qlike = lambda p: float(np.mean(np.log(p * p) + actual * actual / (p * p)))
+
 
     regime_train = Xtr[["ret1", "vol21", "mom21"]].to_numpy()
     regime_test = Xte[["ret1", "vol21", "mom21"]].to_numpy()
@@ -126,11 +144,11 @@ def analyze(bars):
                   "train_n": len(train_index), "validation_n": len(test_index)},
         "volatility": {
             "garch": {"alpha": alpha, "beta": beta, "omega": omega,
-                      "mae": round(mae(gp), 8), "qlike": round(qlike(gp), 8)},
+                      "mae": round(mae(gp), 8), **_qlike_record(gp, actual)},
             "garch_plus_gradient_boosting": {"mae": round(mae(mlp), 8),
-                                               "qlike": round(qlike(mlp), 8)},
+                                               **_qlike_record(mlp, actual)},
             "rolling_21_baseline": {"mae": round(mae(naive), 8),
-                                     "qlike": round(qlike(naive), 8)},
+                                     **_qlike_record(naive, actual)},
             "ml_beats_both_baselines": bool(mae(mlp) < min(mae(gp), mae(naive))),
         },
         "regimes": {"model": "TRAIN_ONLY_GAUSSIAN_MIXTURE_3_STATE",
