@@ -4,6 +4,7 @@ Full archives remain readable; a newer corrupt/missing delta never becomes an ol
 from pathlib import Path
 import hashlib,json,re,shutil,tempfile,zipfile
 from . import checkpoint_delta_reader as reader
+from . import checkpoint_multipart_protocol as multi
 
 GIB=1024**3
 FULL=re.compile(r"state-(\d{20})-([a-f0-9]{64})\.sqlite\.(gz|zst)")
@@ -17,9 +18,9 @@ def select(items):
     found={}
     for x in items:
         if x.get("state","uploaded")!="uploaded":continue
-        name=x["name"];m=FULL.fullmatch(name) or DELTA.fullmatch(name)
+        name=x["name"];m=FULL.fullmatch(name) or DELTA.fullmatch(name) or multi.MANIFEST.fullmatch(name)
         if not m:
-            if name.startswith("state-delta-v2-"):raise ValueError("invalid generation asset")
+            if name.startswith(("state-delta-v2-","state-multipart-v1-")):raise ValueError("invalid generation asset")
             continue
         if type(x.get("size")) is not int or not 0<x["size"]<2*GIB:raise ValueError("generation asset size")
         g=int(m.group(1))
@@ -27,6 +28,9 @@ def select(items):
         found[g]=x
     if not found:return None
     g=max(found);asset=found[g];name=asset["name"];m=DELTA.fullmatch(name)
+    if mm:=multi.MANIFEST.fullmatch(name):
+        if asset["size"]>multi.MAX_MANIFEST:raise ValueError("multipart manifest size")
+        return {"generation":g,"kind":"multipart","asset":asset,"sha256":mm.group(3),"target_sha256":mm.group(2),"parts":[x for x in items if multi.PART.fullmatch(x["name"])]}
     if not m:return {"generation":g,"kind":"full","asset":asset,"sha256":FULL.fullmatch(name).group(2)}
     anchors=[a for n,a in found.items() if n<g and FULL.fullmatch(a["name"]) and FULL.fullmatch(a["name"]).group(2)==m.group(2)]
     if len(anchors)!=1 or not anchors[0]["name"].endswith(".zst"):raise ValueError("delta anchor missing or ambiguous")
