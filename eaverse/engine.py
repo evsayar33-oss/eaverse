@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from . import exit_discovery
 from . import base_cost, base_cost_forward, native_base_cost, indicator_scheduler, coverage_forward, coverage_sources, forward_priority, paper_recovery, storage_codec
 from . import capacity_policy, cohort, combination_focus, combination_research, confluence_research, conditional_paper, coverage, cross_asset_research, lead_lag_research, data, events, foundry, history_sources, indicator_research, mechanism_research, short_history, positive_forward, model_research, paper_admission, paper_archive, qualification, reference, research, universe
 
@@ -883,6 +884,16 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
             report["lead_lag_research"]={"status":"error","reason":str(exc)[:250]}
         finally:
             db.execute("RELEASE lead_lag_research")
+    # Separate bounded replay; never modifies the frozen PAPER executors.
+    with db:
+        db.execute("SAVEPOINT exit_discovery")
+        try:
+            report["exit_discovery"]=exit_discovery.run(db,aligned_panel,aligned_markets,now)
+        except Exception as exc:
+            db.execute("ROLLBACK TO exit_discovery")
+            report["exit_discovery"]={"status":"error","reason":f"{type(exc).__name__}: {exc}"[:250]}
+        finally:
+            db.execute("RELEASE exit_discovery")
     report["history_summary"]={}
     for name in market_reports:
         rows=[dict(r) for r in db.execute("SELECT * FROM history_coverage WHERE asset LIKE ?",(name+":%",))]
