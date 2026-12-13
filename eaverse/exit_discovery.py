@@ -51,6 +51,16 @@ def run(db,panel,markets,now,seconds=12,max_assets=12):
             db.execute("INSERT OR IGNORE INTO exit_discovery_results VALUES(?,?,?,?,?,?)",(asset,rank,frame,json.dumps(spec,sort_keys=True),data.fingerprint(bars),json.dumps(result,sort_keys=True,allow_nan=False)))
         db.execute("INSERT OR REPLACE INTO exit_discovery_cursor VALUES(?,?,?)",(asset,rank+1,now.isoformat()))
         done+=1
-    return {"version":VERSION,"research_only":True,"tested_assets_this_run":done,"blocked_short_history":blocked,
+    # Separate savepoint, cursor and receipts. The legacy executor is untouched.
+    from . import strategy_recovery
+    db.execute("SAVEPOINT historical_exit_recovery")
+    try:
+        recovery=strategy_recovery.run(db,panel,markets,now,evaluate)
+    except Exception as exc:
+        db.execute("ROLLBACK TO historical_exit_recovery")
+        recovery={"status":"ERROR","reason":f"{type(exc).__name__}: {exc}"[:250]}
+    finally:
+        db.execute("RELEASE historical_exit_recovery")
+    return {"version":VERSION,"historical_recovery":recovery,"research_only":True,"tested_assets_this_run":done,"blocked_short_history":blocked,
             "total_cells":db.execute("SELECT count(*) FROM exit_discovery_results").fetchone()[0],
             "scope":"daily/weekly base mechanism entry rotation; fixed matched exits; no automatic PAPER"}
