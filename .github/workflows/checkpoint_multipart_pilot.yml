@@ -1,0 +1,41 @@
+name: Multipart checkpoint exact proof (READ ONLY)
+on:
+  push:
+    branches: ['fix/checkpoint-multipart-*']
+    paths: ['eaverse/checkpoint_multipart.py','tests/test_checkpoint_multipart.py','.github/workflows/checkpoint_multipart_pilot.yml']
+  pull_request:
+    paths: ['eaverse/checkpoint_multipart.py','tests/test_checkpoint_multipart.py','.github/workflows/checkpoint_multipart_pilot.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p test_checkpoint_multipart.py -v
+      - name: Prove actual authoritative checkpoint in local multipart transport
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import json,shutil,tempfile
+          from pathlib import Path
+          from eaverse import checkpoint as c,checkpoint_multipart as m
+          with tempfile.TemporaryDirectory() as d:
+              root=Path(d);db=root/'source.sqlite'
+              c.restore(db)
+              manifest=m.write(db,root/'parts')
+              out=root/'out.sqlite'
+              def download(row,dest):shutil.copyfile(root/'parts'/row['name'],dest)
+              digest=m.restore(manifest,out,download,max_bytes=db.stat().st_size)
+              assert digest==m.file_sha(db)
+              print('MULTIPART_PROOF '+json.dumps({'status':'EXACT_MATCH','parts':len(manifest['parts']),'raw_bytes':manifest['bytes'],'transport_bytes':sum(r['bytes'] for r in manifest['parts']),'sha256':digest,'remote_state_changed':False}))
+          PY
