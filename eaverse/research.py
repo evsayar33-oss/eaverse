@@ -275,7 +275,7 @@ def direction_check(bars, long, spec, signals, discovery, validation, cost_bps, 
                 factors[-1] *= 1 - cost * abs(drift[-1])
                 if np.all(factors > 0):
                     net = float(np.prod(factors) - 1)
-            stages[name] = {**metrics.capital_usage(w), "net": net, "start": dates[0].date().isoformat(),
+            stages[name] = {"net": net, "start": dates[0].date().isoformat(),
                             "end": dates[-1].date().isoformat()}
         result[label] = stages
     return result
