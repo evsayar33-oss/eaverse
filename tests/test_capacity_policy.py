@@ -48,3 +48,25 @@ class CapacityPolicyTests(unittest.TestCase):
             result=capacity_policy.choose(db,96,18,72)
             self.assertEqual(result["mode"],"warmup")
             self.assertEqual(db.execute("SELECT count(*) FROM run_capacity").fetchone()[0],3)
+
+    def test_recent_pressure_not_hidden_by_quiet_median(self):
+        with self.db() as db:
+            settings={"budget":48,"event_budget":12,"assets_per_market":50}
+            for i in range(5):
+                pressure=i>=3
+                capacity_policy.record(db,str(i),850 if pressure else 300,
+                    {"US":{"scheduled":50,"screened":20 if pressure else 50}},
+                    30 if pressure else 0,5,settings)
+            result=capacity_policy.choose(db,96,18,72)
+            self.assertEqual(result["mode"],"backoff")
+            self.assertEqual(result["capacity_reason"],"recent_pressure")
+            self.assertEqual(result["median_elapsed_seconds"],300.)
+
+    def test_zero_work_is_not_capacity_headroom(self):
+        with self.db() as db:
+            settings={"budget":48,"event_budget":12,"assets_per_market":50}
+            for i in range(3):
+                capacity_policy.record(db,str(i),1,{"US":{"scheduled":0}},0,0,settings)
+            result=capacity_policy.choose(db,96,18,72)
+            self.assertEqual(result["mode"],"warmup")
+            self.assertEqual(result["samples"],0)
