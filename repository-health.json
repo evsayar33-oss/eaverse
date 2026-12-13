@@ -1,6 +1,6 @@
 {
   "repository": "evsayar33-oss/eaverse",
-  "observed_at": "2026-12-13T18:50:21.968194+00:00",
+  "observed_at": "2026-12-13T19:18:40.591600+00:00",
   "metrics": {
     "repository_bytes": 3136512,
     "cache_bytes": 0,
@@ -145,20 +145,20 @@
   },
   "archive_plan": {
     "lookahead_days": 7.0,
-    "baseline_count": 1,
+    "baseline_count": 0,
     "early_selected": 0,
-    "selected_count": 1,
+    "selected_count": 0,
     "assumed_service_per_run": 20,
     "observed_cadence_days": 1.0,
     "service_basis": "BASELINE_ASSUMPTION",
     "projected_shortfall_before_action": 0,
     "required_today": 0,
     "applied": true,
-    "completed": 1,
+    "completed": 0,
     "early_archived": 0,
     "pending_selected": 0
   },
-  "archive_candidates": 1,
+  "archive_candidates": 0,
   "archive_pending": 0,
   "workflow_states": {
     ".github/workflows/causal_discovery.yml": "active",
@@ -430,6 +430,16 @@
           "compressed_bytes": 0
         },
         "sha256": "934cb1e3daaa44136d17b221416dcc757c9f05aafd4d2b24a545ea64ccc79490"
+      },
+      "d80371ad9d844704a52b7c5baea541c71da904fb": {
+        "rows": [],
+        "recovery": {
+          "bytes": 0,
+          "files": 0,
+          "max_file_bytes": 0,
+          "compressed_bytes": 0
+        },
+        "sha256": "ed9df131138a16789b9d739f70e872f58fdc11c705204d09a141e3a52a77daf6"
       },
       "4a309b37350c6b7c58fe4ff50b24ee943ae3f4a3": {
         "rows": [],
@@ -1001,7 +1011,7 @@
         },
         "sha256": "d8950fc2c03b4b089dbacf8efc296b0be553e3dff7640befe92b9da9216165c5"
       },
-      "6c618f190c9d8bf2369c2ba9693b60db4e08ce7e": {
+      "a163400075842dde27a81168f9a388ac5572c243": {
         "rows": [],
         "recovery": {
           "bytes": 0,
@@ -1009,7 +1019,7 @@
           "max_file_bytes": 0,
           "compressed_bytes": 0
         },
-        "sha256": "6dfc3bc81de1d958a42a5dd2c6a4b7f9fd72137581dc8d1d5015ba5d5651b465"
+        "sha256": "7b57afb8893c8fc8ff96d02a08b0a1012acba44b0207c2985b68b526930ad1b5"
       },
       "7f6c85234d88cf41a0b569e45eae5d932876f48d": {
         "rows": [],
@@ -1051,7 +1061,7 @@
         },
         "sha256": "15bac5737774d587ecf29592e69566920beed658ccf55e1c3abee8a653935293"
       },
-      "bbbdd2aa19abc5eee3d24aaa15cf06c3b5466b45": {
+      "12dbc938401552648f4de159929b0da5f4b547c4": {
         "rows": [],
         "recovery": {
           "bytes": 0,
@@ -1059,7 +1069,7 @@
           "max_file_bytes": 0,
           "compressed_bytes": 0
         },
-        "sha256": "030b9a3165d9dd8b4ee7c94db41c01c6ef3bc927175793b1f4a8f0906c42752a"
+        "sha256": "2a690e1532c43fd93ca0aca39fae187768ced6ff15f94c09e3eb65dd3bbd675e"
       },
       "d5906c4cce1f4a9ac93c274ad4721048df67f773": {
         "rows": [],
@@ -1434,10 +1444,10 @@
     }
   },
   "branch_tree_scan": {
-    "fetched": 4,
-    "reused": 118,
+    "fetched": 3,
+    "reused": 120,
     "incomplete": 0,
-    "cached_heads": 122
+    "cached_heads": 123
   },
   "recovery_tree_capacity": {
     "status": "MEASURED",
@@ -1469,7 +1479,7 @@
         }
       },
       {
-        "observed_at": "2026-12-13T18:50:21.968194+00:00",
+        "observed_at": "2026-12-13T19:18:40.591600+00:00",
         "metrics": {
           "repository_bytes": 3136512,
           "cache_bytes": 0,
