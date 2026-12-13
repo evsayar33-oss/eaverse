@@ -4,6 +4,37 @@ from unittest.mock import patch
 from eaverse import checkpoint as C,checkpoint_generation as G,checkpoint_delta as D,checkpoint_delta_reader as R
 
 class GenerationTests(unittest.TestCase):
+    def test_full_rotation_gate_requires_remote_size_and_digest_or_readback(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);local=root/"local.gz";local.write_bytes(b"checkpoint")
+            sha=C.file_digest(local)
+            item={"name":"state.gz","size":local.stat().st_size,"digest":"sha256:"+sha}
+            selected={"kind":"full","sha256":sha,"asset":item}
+            with patch.object(C,"download_exact") as download:
+                C.verify_published_checkpoint(selected,local,sha,local,root)
+                download.assert_not_called()
+                item["size"]+=1
+                with self.assertRaisesRegex(ValueError,"identity mismatch"):
+                    C.verify_published_checkpoint(selected,local,sha,local,root)
+                download.assert_not_called()
+            item["size"]=local.stat().st_size
+            item.pop("digest")
+            def corrupt_download(asset,dest,workspace):dest.write_bytes(b"corruption")
+            with patch.object(C,"download_exact",side_effect=corrupt_download) as download:
+                with self.assertRaisesRegex(ValueError,"readback mismatch"):
+                    C.verify_published_checkpoint(selected,local,sha,local,root)
+                download.assert_called_once()
+            (root/"remote-checkpoint.readback").unlink()
+            def exact_download(asset,dest,workspace):shutil.copyfile(local,dest)
+            with patch.object(C,"download_exact",side_effect=exact_download) as download:
+                C.verify_published_checkpoint(selected,local,sha,local,root)
+                download.assert_called_once()
+            self.assertFalse((root/"remote-checkpoint.readback").exists())
+            selected["kind"]="delta";item["digest"]="sha256:"+sha
+            with patch.object(C,"download_exact",side_effect=exact_download) as download:
+                C.verify_published_checkpoint(selected,local,sha,local,root)
+                download.assert_called_once()
+
     def test_select_latest_and_protect_anchors(self):
         def full(i,sha):return {"name":f"state-{i:020}-{sha*64}.sqlite.zst","size":100}
         def delta(i,sha):return {"name":f"state-delta-v2-{i:020}-"+sha*64+"-"+"b"*64+"-"+"c"*64+".zip","size":50}
