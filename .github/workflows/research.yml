@@ -78,11 +78,13 @@ jobs:
         id: archival
         continue-on-error: true
         run: python -m eaverse.archive
+      # Independent Superlab proof: 49152448246, exact real DB and report parity.
+      # Multipart is fallback only; ordinary full/delta selection is unchanged.
       - name: Commit results before notification
         id: research_checkpoint
         run: |
           set -euo pipefail
-          args=(--zstd)
+          args=(--zstd --multipart)
           if [[ "$EAVERSE_DELTA_WRITER" == true ]]; then args+=(--delta); fi
           python -m eaverse.checkpoint save "${args[@]}"
           echo "db_sha=$(sha256sum runtime/research.sqlite | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
@@ -122,7 +124,7 @@ jobs:
           if [[ "$CONFIRMED_DB_SHA" =~ ^[0-9a-f]{64}$ ]] && [[ "$NOW_SHA" == "$CONFIRMED_DB_SHA" ]]; then
             echo "Unchanged byte-identical database already published; no second compression/upload"
           else
-            args=(--zstd)
+            args=(--zstd --multipart)
             if [[ "$EAVERSE_DELTA_WRITER" == true ]]; then args+=(--delta); fi
             python -m eaverse.checkpoint save "${args[@]}"
           fi
