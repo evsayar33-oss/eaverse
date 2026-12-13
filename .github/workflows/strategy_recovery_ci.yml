@@ -1,7 +1,7 @@
 name: Historical strategy recovery regression
 on:
   push:
-    branches: ['fix/strategy-recovery-*', 'fix/recovery-archive-*']
+    branches: ['fix/strategy-recovery-*', 'fix/recovery-archive-*', 'fix/recovery-versioned-native-*']
   pull_request:
     paths: ['eaverse/strategy_recovery.py','eaverse/recovery_archive.py','tests/test_recovery_archive.py','eaverse/exit_discovery.py','tests/test_strategy_recovery.py','.github/workflows/strategy_recovery_ci.yml']
 permissions:
