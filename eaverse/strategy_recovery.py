@@ -4,7 +4,7 @@ Read-only against attempts, PAPER and archives; current-vintage replay only.
 import json
 import time
 import pandas as pd
-from . import archive,data,mechanism_research as mech, recovery_archive
+from . import archive,data,mechanism_research as mech, recovery_archive, storage_codec
 
 VERSION="historical-mechanism-recovery-v1"
 SCHEMA="""
@@ -81,7 +81,7 @@ def run(db,panel,markets,now,evaluate,*,seconds=8,max_assets=4,scan=24,max_tests
                         status="BLOCKED_EXECUTION"
                         result["error"]=f"{type(exc).__name__}: {exc}"[:250]
             db.execute("INSERT OR REPLACE INTO strategy_recovery_receipts VALUES(?,?,?,?,?,?,?,?,?)",
-                (VERSION,asset,r["id"],r["version"],r["snapshot"],r["asof"],arc,status,json.dumps(result,sort_keys=True,allow_nan=False)))
+                (VERSION,asset,r["id"],r["version"],r["snapshot"],r["asof"],arc,status,storage_codec.pack(json.dumps(result,sort_keys=True,allow_nan=False))))
         db.execute("INSERT OR REPLACE INTO strategy_recovery_cursor VALUES(?,?,?,?)",(VERSION,asset,cursor,now.isoformat()))
     return {"version":VERSION,"scope":"native mechanism historical negatives; verified archived specs restored on demand; other engines not yet integrated",
             "this_run":stats,"total_receipts":db.execute("SELECT count(*) FROM strategy_recovery_receipts WHERE version=?",(VERSION,)).fetchone()[0],

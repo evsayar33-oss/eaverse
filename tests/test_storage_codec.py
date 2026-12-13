@@ -50,6 +50,25 @@ class StorageCodecTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT record FROM native_paper_candidates WHERE asset="A"').fetchone()[0],self.payload)
             self.assertEqual(db.execute('SELECT result FROM direction_checks').fetchone()[0],bytes(bad))
 
+    def test_recovery_payloads_are_lossless_and_backwards_exportable(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("CREATE TABLE exit_discovery_results(asset TEXT,rank INTEGER,frame TEXT,result TEXT,PRIMARY KEY(asset,rank,frame))")
+            db.execute("CREATE TABLE strategy_recovery_receipts(version TEXT,asset TEXT,original_id TEXT,original_version TEXT,status TEXT,receipt TEXT,PRIMARY KEY(version,asset,original_id,original_version))")
+            db.execute("INSERT INTO exit_discovery_results VALUES(?,?,?,?)",("A",1,"1d",self.payload))
+            db.execute("INSERT INTO strategy_recovery_receipts VALUES(?,?,?,?,?,?)",("r","A","id","orig","MEASURED_EXPLORATORY",self.payload))
+        proof=codec.compact(self.path,vacuum_threshold=0)
+        self.assertGreater(proof["tables"]["strategy_recovery_receipts"]["payload_bytes_saved"],0)
+        self.assertGreater(proof["tables"]["exit_discovery_results"]["payload_bytes_saved"],0)
+        with sqlite3.connect(self.path) as db:
+            db.row_factory=codec.row_factory
+            self.assertEqual(db.execute("SELECT receipt FROM strategy_recovery_receipts").fetchone()[0],self.payload)
+            self.assertEqual(db.execute("SELECT status FROM strategy_recovery_receipts").fetchone()[0],"MEASURED_EXPLORATORY")
+            self.assertEqual(db.execute("SELECT result FROM exit_discovery_results").fetchone()[0],self.payload)
+        restored=codec.compact(self.path,expand=True,vacuum_threshold=0)
+        self.assertEqual(proof["tables"]["strategy_recovery_receipts"]["sha256"],restored["tables"]["strategy_recovery_receipts"]["sha256"])
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT receipt FROM strategy_recovery_receipts").fetchone()[0],self.payload)
+
     def test_binary_and_small_values_unchanged(self):
         self.assertEqual(codec.unpack(b'opaque bytes'),b'opaque bytes')
         self.assertEqual(codec.pack('{}'),'{}')
