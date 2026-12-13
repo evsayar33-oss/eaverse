@@ -49,3 +49,23 @@ class FoundryTests(unittest.TestCase):
             self.assertEqual(first["1d:parameter"]["position"],0)
             self.assertEqual(second["1d:parameter"]["position"],1)
             self.assertEqual(db.execute("SELECT count(*) FROM paper").fetchone()[0],0)
+
+    def test_positive_parent_risk_evolution_and_holdout_isolation(self):
+        import json
+        from eaverse import research,coverage
+        with engine.connect(":memory:") as db:
+            db.execute(coverage.SCHEMA)
+            p=foundry.plan("asset","1d","risk",0)
+            ident=research.digest([foundry.VERSION,p])
+            db.execute("INSERT INTO attempts VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (foundry.VERSION,"asset",ident,"coverage:1d:risk",research.canonical(p),"source","snapshot","date","code","{}",
+                        json.dumps({"metrics":{"status":"evaluated","entries":10,"net":.3,"drawdown":.1}}),json.dumps({"metrics":{"net":-1}})))
+            child,parent=foundry.adaptive_plan(db,"asset","1d","risk",1,lineage=True)
+            self.assertEqual(parent,ident)
+            self.assertEqual(child["rules"],p["rules"])
+            self.assertNotEqual(child,p)
+            db.execute("UPDATE attempts SET validated=?", (json.dumps({"metrics":{"net":999}}),))
+            self.assertEqual(foundry.adaptive_plan(db,"asset","1d","risk",1,lineage=True),(child,parent))
+            self.assertEqual(foundry.adaptive_plan(db,"asset","1d","risk",2,lineage=True)[1],None)
+            db.execute("UPDATE attempts SET discovered=?", (json.dumps({"metrics":{"status":"evaluated","entries":10,"net":-.1,"drawdown":.1}}),))
+            self.assertEqual(foundry.adaptive_plan(db,"asset","1d","risk",1,lineage=True)[1],None)
