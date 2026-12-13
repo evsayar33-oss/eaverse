@@ -4,13 +4,17 @@ on:
   push:
     branches: [main]
     # Rebuild the panel immediately after a publisher repair, under the normal state lock.
-    paths: [".github/bootstrap-research", "eaverse/storage_codec.py", "eaverse/checkpoint.py", "eaverse/panel.py", "eaverse/panel_codec.py"]
+    paths: [".github/bootstrap-research", "eaverse/storage_codec.py", "eaverse/checkpoint.py", "eaverse/panel.py", "eaverse/panel_codec.py", "eaverse/checkpoint_generation.py", ".github/workflows/research.yml"]
   schedule:
     - cron: '43 * * * *'
   workflow_dispatch:
     inputs:
       bootstrap:
         description: Create the initial research checkpoint
+        type: boolean
+        default: false
+      full_checkpoint:
+        description: Publish a full checkpoint for compatibility or rollback
         type: boolean
         default: false
 
@@ -31,6 +35,7 @@ jobs:
       issues: write
     env:
       GH_TOKEN: ${{ github.token }}
+      EAVERSE_DELTA_WRITER: ${{ inputs.full_checkpoint && 'false' || 'true' }}
       EAVERSE_BOOTSTRAP: ${{ inputs.bootstrap && 'true' || 'false' }}
       EAVERSE_EVIDENCE_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
@@ -77,7 +82,9 @@ jobs:
         id: research_checkpoint
         run: |
           set -euo pipefail
-          python -m eaverse.checkpoint save --zstd
+          args=(--zstd)
+          if [[ "$EAVERSE_DELTA_WRITER" == true ]]; then args+=(--delta); fi
+          python -m eaverse.checkpoint save "${args[@]}"
           echo "db_sha=$(sha256sum runtime/research.sqlite | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Publish research summary
         if: always() && steps.discover.outcome == 'success'
@@ -115,7 +122,9 @@ jobs:
           if [[ "$CONFIRMED_DB_SHA" =~ ^[0-9a-f]{64}$ ]] && [[ "$NOW_SHA" == "$CONFIRMED_DB_SHA" ]]; then
             echo "Unchanged byte-identical database already published; no second compression/upload"
           else
-            python -m eaverse.checkpoint save --zstd
+            args=(--zstd)
+            if [[ "$EAVERSE_DELTA_WRITER" == true ]]; then args+=(--delta); fi
+            python -m eaverse.checkpoint save "${args[@]}"
           fi
       - name: Publish one bounded lossless delta compatibility pilot
         if: success() && github.event_name == 'schedule'
