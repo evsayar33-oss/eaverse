@@ -1,0 +1,27 @@
+name: Real checkpoint recovery and storage proof (READ ONLY)
+on:
+  push:
+    branches: ['fix/recovery-packed-ledger-*']
+    paths: ['eaverse/storage_codec.py','eaverse/exit_discovery.py','eaverse/strategy_recovery.py','tests/test_storage_codec.py','eaverse/recovery_restore_pilot.py','.github/workflows/recovery_restore_pilot.yml']
+  pull_request:
+    paths: ['eaverse/storage_codec.py','eaverse/exit_discovery.py','eaverse/strategy_recovery.py','tests/test_storage_codec.py','eaverse/recovery_restore_pilot.py','.github/workflows/recovery_restore_pilot.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p test_storage_codec.py -v
+      - name: Restore current real checkpoint and verify archive and codec
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -m eaverse.recovery_restore_pilot

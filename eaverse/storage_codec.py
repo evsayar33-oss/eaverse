@@ -21,7 +21,9 @@ MIB = 1024 * 1024
 BATCH = 512
 # Only these fields are opaque (not used by SQLite JSON operators).
 TARGETS = (("native_paper_candidates", "record", "version,asset,id"),
-           ("direction_checks", "result", "asset,id"))
+           ("direction_checks", "result", "asset,id"),
+           ("exit_discovery_results", "result", "asset,rank,frame"),
+           ("strategy_recovery_receipts", "receipt", "version,asset,original_id,original_version"))
 
 
 def unpack(value):
@@ -59,7 +61,7 @@ def pack(value):
 def row_factory(cursor, row):
     # sqlite3.Row retains both positional and named access, dict(row), keys(),
     # and the original decoded TEXT values relied on by frozen executors.
-    return sqlite3.Row(cursor, tuple(unpack(v) if col[0] in ("record","result") else v
+    return sqlite3.Row(cursor, tuple(unpack(v) if col[0] in ("record","result","receipt") else v
                                      for col,v in zip(cursor.description,row)))
 
 

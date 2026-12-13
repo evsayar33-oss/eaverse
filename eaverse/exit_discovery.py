@@ -4,7 +4,7 @@ No changes to the execution adapter, original attempts, or PAPER.
 import json
 import time
 import numpy as np
-from . import mechanism_research as mech, data
+from . import mechanism_research as mech, data, storage_codec
 from .exit_policy_research import compare,add,report
 
 VERSION="matched-mechanism-exit-v1"
@@ -48,7 +48,7 @@ def run(db,panel,markets,now,seconds=12,max_assets=12):
         for frame in ("1d","1w"):
             spec=mech.base_spec(frame,rank)
             result=evaluate(bars,spec,markets[asset].cost_bps)
-            db.execute("INSERT OR IGNORE INTO exit_discovery_results VALUES(?,?,?,?,?,?)",(asset,rank,frame,json.dumps(spec,sort_keys=True),data.fingerprint(bars),json.dumps(result,sort_keys=True,allow_nan=False)))
+            db.execute("INSERT OR IGNORE INTO exit_discovery_results VALUES(?,?,?,?,?,?)",(asset,rank,frame,json.dumps(spec,sort_keys=True),data.fingerprint(bars),storage_codec.pack(json.dumps(result,sort_keys=True,allow_nan=False))))
         db.execute("INSERT OR REPLACE INTO exit_discovery_cursor VALUES(?,?,?)",(asset,rank+1,now.isoformat()))
         done+=1
     # Separate savepoint, cursor and receipts. The legacy executor is untouched.
