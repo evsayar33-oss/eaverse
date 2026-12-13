@@ -1,6 +1,6 @@
 {
   "repository": "evsayar33-oss/eaverse",
-  "observed_at": "2026-12-13T20:22:19.477844+00:00",
+  "observed_at": "2026-12-13T20:36:59.666479+00:00",
   "metrics": {
     "repository_bytes": 3278848,
     "cache_bytes": 0,
@@ -163,20 +163,20 @@
   },
   "archive_plan": {
     "lookahead_days": 7.0,
-    "baseline_count": 2,
+    "baseline_count": 0,
     "early_selected": 0,
-    "selected_count": 2,
+    "selected_count": 0,
     "assumed_service_per_run": 20,
     "observed_cadence_days": 1.0,
     "service_basis": "BASELINE_ASSUMPTION",
     "projected_shortfall_before_action": 0,
     "required_today": 0,
     "applied": true,
-    "completed": 2,
+    "completed": 0,
     "early_archived": 0,
     "pending_selected": 0
   },
-  "archive_candidates": 2,
+  "archive_candidates": 0,
   "archive_pending": 0,
   "workflow_repair_receipts": [],
   "workflow_states": {
@@ -725,6 +725,16 @@
         },
         "sha256": "f0d2f9e4fcdf0493cd03fbba340b15e630cb74c4a63ac91d462b206af88af4e3"
       },
+      "8e5207c979d98d3268d50710aff2036df18a8a95": {
+        "rows": [],
+        "recovery": {
+          "bytes": 0,
+          "files": 0,
+          "max_file_bytes": 0,
+          "compressed_bytes": 0
+        },
+        "sha256": "85eb6b8c4ec671d6c61a2d26089963973b877776ee2cb9b81e4ebc5d84cf6b27"
+      },
       "b8d9175321157eb714bc0ff970081f0df1324640": {
         "rows": [],
         "recovery": {
@@ -1085,7 +1095,7 @@
         },
         "sha256": "d8950fc2c03b4b089dbacf8efc296b0be553e3dff7640befe92b9da9216165c5"
       },
-      "6839d499744149f91c3400e790e26bfff2328f41": {
+      "985e477dcad2829aaf3c8c726744c1f4b2d2b862": {
         "rows": [],
         "recovery": {
           "bytes": 0,
@@ -1093,7 +1103,7 @@
           "max_file_bytes": 0,
           "compressed_bytes": 0
         },
-        "sha256": "1c0a66f29720057133a9cf3bda1265372c4cf9675091aa40452cb65dc9a87831"
+        "sha256": "758e908d714102d36d0d864bce9f3a4ac898250a2a0f84a81a8dcb10f200db0f"
       },
       "7f6c85234d88cf41a0b569e45eae5d932876f48d": {
         "rows": [],
@@ -1135,7 +1145,7 @@
         },
         "sha256": "15bac5737774d587ecf29592e69566920beed658ccf55e1c3abee8a653935293"
       },
-      "667bb674b62758957a82270b0c6e6d18d38cd9a4": {
+      "df6d097a8370bfeb812cf1ff5012fb2b4107c06c": {
         "rows": [],
         "recovery": {
           "bytes": 0,
@@ -1143,7 +1153,7 @@
           "max_file_bytes": 0,
           "compressed_bytes": 0
         },
-        "sha256": "d8b64dcd5f122efcafaace14544a1b156695564938ddf7a772f4b4190187fd5f"
+        "sha256": "632f4dcb052761c0175bcff46044dfef07382b1bab6ff50fb850227334404eb9"
       },
       "d5906c4cce1f4a9ac93c274ad4721048df67f773": {
         "rows": [],
@@ -1518,10 +1528,10 @@
     }
   },
   "branch_tree_scan": {
-    "fetched": 4,
-    "reused": 124,
+    "fetched": 3,
+    "reused": 126,
     "incomplete": 0,
-    "cached_heads": 128
+    "cached_heads": 129
   },
   "recovery_tree_capacity": {
     "status": "MEASURED",
@@ -1532,6 +1542,15 @@
     "basis": "largest current branch tree, not sum of copies or Git history"
   },
   "large_files": [],
+  "native_evidence_health": {
+    "schema": 1,
+    "status": "UNVERIFIED",
+    "reason": "ValueError",
+    "unverified_streak": 1,
+    "last_verified": null,
+    "research_effectiveness_verified": false,
+    "trade_authorized": false
+  },
   "capacity_history": {
     "schema": 1,
     "release_inventory_version": 1,
@@ -1553,7 +1572,7 @@
         }
       },
       {
-        "observed_at": "2026-12-13T20:22:19.477844+00:00",
+        "observed_at": "2026-12-13T20:36:59.666479+00:00",
         "metrics": {
           "repository_bytes": 3278848,
           "cache_bytes": 0,
@@ -1608,6 +1627,20 @@
         "basis": "INSUFFICIENT_HISTORY"
       }
     }
+  },
+  "preventive_capacity": {
+    "schema": 1,
+    "scenario_only": true,
+    "forecast_horizons_days": [
+      7,
+      30,
+      90,
+      365,
+      1095,
+      1825
+    ],
+    "account_quota_verified": false,
+    "items": {}
   },
   "default_branch_commit_age_days": 0,
   "status": "attention"
