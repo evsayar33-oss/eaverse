@@ -537,6 +537,7 @@ if __name__ == "__main__":
     parser.add_argument("--db", type=Path, default=Path("runtime/research.sqlite"))
     parser.add_argument('--zstd',action='store_true',help='allow verified smaller zstd transfer encoding')
     parser.add_argument("--delta",action="store_true",help="allow exact verified one-hop delta publication")
+    parser.add_argument("--multipart", action="store_true", help="allow verified multipart fallback when single-object capacity is insufficient")
     args=parser.parse_args()
     if args.action=="restore":restore(args.db)
     else:save(args.db,allow_zstd=args.zstd,allow_delta=args.delta,allow_multipart=args.multipart)
