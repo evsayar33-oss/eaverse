@@ -4,7 +4,7 @@ Read-only against attempts, PAPER and archives; current-vintage replay only.
 import json
 import time
 import pandas as pd
-from . import archive,data,mechanism_research as mech
+from . import archive,data,mechanism_research as mech, recovery_archive
 
 VERSION="historical-mechanism-recovery-v1"
 SCHEMA="""
@@ -25,7 +25,7 @@ def run(db,panel,markets,now,evaluate,*,seconds=8,max_assets=4,scan=24,max_tests
     last=dict(db.execute("SELECT asset,checked FROM strategy_recovery_cursor WHERE version=?",(VERSION,)))
     deadline=time.monotonic()+seconds
     stats={"scanned":0,"measured":0,"blocked_archive":0,"blocked_data":0,"no_trade":0}
-    tests=0
+    tests=0; archive_attempted=False
     for asset in sorted(panel,key=lambda a:(last.get(a,""),a))[:max_assets]:
         if time.monotonic()>=deadline or tests>=max_tests:break
         row=db.execute("SELECT last_id FROM strategy_recovery_cursor WHERE version=? AND asset=?",(VERSION,asset)).fetchone()
@@ -43,14 +43,25 @@ def run(db,panel,markets,now,evaluate,*,seconds=8,max_assets=4,scan=24,max_tests
             if outcome not in archive.NEGATIVE+("no_trade_evidence",):continue
             arc=summary.get("archive")
             result={"original_outcome":outcome,"research_only":True,"untouched_oos":False}
+            spec_text=r["spec"]
+            if not spec_text and arc and outcome!="no_trade_evidence" and not archive_attempted:
+                archive_attempted=True
+                try:
+                    restored=recovery_archive.restore(db,arc,(r["version"],asset,r["id"]))
+                    if any(restored[k]!=r[k] for k in ("snapshot","asof","code")):
+                        raise ValueError("archive provenance mismatch")
+                    spec_text=restored["spec"]
+                    result["verified_archive_spec"]=True
+                except Exception as exc:
+                    result["archive_error"]=f"{type(exc).__name__}: {exc}"[:250]
             if outcome=="no_trade_evidence":
                 stats["no_trade"]+=1
                 status="NO_ENTRY_PATH"
-            elif not r["spec"]:
+            elif not spec_text:
                 status="BLOCKED_ARCHIVE_SPEC"
                 stats["blocked_archive"]+=1
             else:
-                spec=json.loads(r["spec"])
+                spec=json.loads(spec_text)
                 bars=panel[asset]
                 cutoff=pd.Timestamp(r["asof"])
                 if bars.index.tz is not None and cutoff.tzinfo is None:cutoff=cutoff.tz_localize(bars.index.tz)
@@ -72,6 +83,6 @@ def run(db,panel,markets,now,evaluate,*,seconds=8,max_assets=4,scan=24,max_tests
             db.execute("INSERT OR REPLACE INTO strategy_recovery_receipts VALUES(?,?,?,?,?,?,?,?,?)",
                 (VERSION,asset,r["id"],r["version"],r["snapshot"],r["asof"],arc,status,json.dumps(result,sort_keys=True,allow_nan=False)))
         db.execute("INSERT OR REPLACE INTO strategy_recovery_cursor VALUES(?,?,?,?)",(VERSION,asset,cursor,now.isoformat()))
-    return {"version":VERSION,"scope":"native mechanism historical negatives; other engines and archived spec retrieval not yet integrated",
+    return {"version":VERSION,"scope":"native mechanism historical negatives; verified archived specs restored on demand; other engines not yet integrated",
             "this_run":stats,"total_receipts":db.execute("SELECT count(*) FROM strategy_recovery_receipts WHERE version=?",(VERSION,)).fetchone()[0],
             "research_only":True,"original_records_changed":False}
