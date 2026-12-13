@@ -19,3 +19,17 @@ class Recovery(unittest.TestCase):
         db.execute("ROLLBACK TO outer")
         db.execute("RELEASE outer")
         self.assertIsNone(db.execute("SELECT name FROM sqlite_master WHERE name='strategy_recovery_receipts'").fetchone())
+
+    def test_native_foundry_uses_original_and_alternative_risk(self):
+        from unittest.mock import patch
+        import pandas as pd
+        from eaverse import foundry
+        b=pd.DataFrame(index=pd.date_range("2020-01-01",periods=800))
+        spec=foundry.plan("US:X","1d","risk",2);original=dict(spec["risk"])
+        seen=[]
+        def native(bars,target,start,stop,risk,cost):
+            seen.append((dict(risk),cost));return {"entries":1,"net":.01},[]
+        with patch.object(foundry,"warmup",return_value=20),patch.object(foundry,"desired",return_value=pd.Series(1,index=b.index)),patch.object(foundry,"execute",side_effect=native):
+            out=R.evaluate_foundry(b,spec,5)
+        self.assertIn("original",out["groups"]);self.assertEqual(spec["risk"],original)
+        self.assertEqual({x[1] for x in seen},{5,10});self.assertGreater(len(out["groups"]),1)
