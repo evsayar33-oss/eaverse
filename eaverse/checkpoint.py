@@ -396,7 +396,12 @@ def save(path,*,allow_zstd=False,allow_delta=False):
         if not is_delta:asset_path=archive.rename(archive.with_name(f"state-{generation:020}-{sha}.sqlite.{suffix}"))
         sha=file_digest(asset_path)
         # Recheck the latest generation just before publishing. Do not fork state.
-        if protocol.select(assets(include_delta=True))!=current:raise ValueError("checkpoint generation changed before publication")
+        def pin(selected):
+            if selected is None:return None
+            a=selected["asset"]
+            return selected["generation"],a["name"],a["size"],selected["sha256"]
+        if pin(protocol.select(assets(include_delta=True)))!=pin(current):
+            raise ValueError("checkpoint generation changed before publication")
         for attempt in range(4):
             try:
                 gh("release", "upload", TAG, str(asset_path), "-R", repository())
