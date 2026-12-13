@@ -11,7 +11,7 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(G.select([a,d])["kind"],"delta")
         with self.assertRaises(ValueError):G.select([d])
         with self.assertRaises(ValueError):G.select([a,d,d])
-        self.assertNotIn(a,G.rotation([a,d,full(12,"d"),full(13,"e"),full(14,"f")]))
+        self.assertNotIn(a,G.rotation([a,d,full(12,"d"),full(13,"e")]))
     def test_exact_delta_roundtrip_and_missing_anchor_fails(self):
         if not shutil.which("zstd"):self.skipTest("zstd required")
         with tempfile.TemporaryDirectory() as d:

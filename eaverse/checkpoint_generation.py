@@ -88,10 +88,14 @@ def pack(root,generation,anchor,receipt,delta):
     return p.rename(root/f"state-delta-v2-{generation:020}-{a.group(2)}-{receipt['target_sha256']}-{file_sha(p)}.zip")
 
 def rotation(items,protected=()):
-    """Rotate redundant checkpoints only after a new exact generation is verified.
-    Keep newest three of each encoding and every anchor they reference.
+    """Retain the latest three generations, their full anchors and pilot pins.
+    Rotate redundant checkpoint snapshots only, never historical archives.
     """
-    full=sorted((x for x in items if FULL.fullmatch(x["name"])),key=lambda x:x["name"],reverse=True)
-    deltas=sorted((x for x in items if DELTA.fullmatch(x["name"])),key=lambda x:x["name"],reverse=True)
-    pins=set(protected)|{DELTA.fullmatch(x["name"]).group(2) for x in deltas[:3]}
-    return deltas[3:]+[x for x in full[3:] if FULL.fullmatch(x["name"]).group(2) not in pins]
+    full=[x for x in items if FULL.fullmatch(x["name"])]
+    deltas=[x for x in items if DELTA.fullmatch(x["name"])]
+    ordered=sorted(full+deltas,key=lambda x:int((FULL.fullmatch(x["name"]) or DELTA.fullmatch(x["name"])).group(1)),reverse=True)
+    retained=ordered[:3]
+    pins=set(protected)|{DELTA.fullmatch(x["name"]).group(2) for x in retained if DELTA.fullmatch(x["name"])}
+    if full:pins.add(FULL.fullmatch(max(full,key=lambda x:x["name"])["name"]).group(2))
+    names={x["name"] for x in retained}
+    return [x for x in deltas if x["name"] not in names]+[x for x in full if x["name"] not in names and FULL.fullmatch(x["name"]).group(2) not in pins]
