@@ -1,0 +1,19 @@
+name: Historical strategy recovery regression
+on:
+  push:
+    branches: ['fix/strategy-recovery-*']
+  pull_request:
+    paths: ['eaverse/strategy_recovery.py','eaverse/exit_discovery.py','tests/test_strategy_recovery.py','.github/workflows/strategy_recovery_ci.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p test_strategy_recovery.py -v
