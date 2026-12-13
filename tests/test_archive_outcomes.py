@@ -69,7 +69,7 @@ class ArchiveOutcomeTests(unittest.TestCase):
     def test_byte_threshold_preserves_foundry_parent_inputs_and_events(self):
         with engine.connect(":memory:") as db:
             metrics = {"net": .2, "drawdown": .1, "entries": 3, "status": "evaluated"}
-            insert(db, "A", "parent", foundry.VERSION, {"pass": False, "metrics": metrics},
+            insert(db, "A", "parent", foundry.VERSION, {"pass": False, "metrics": metrics, "research_lineage":{"parent_id":"p","selection":"positive_discovery_only","position":1}},
                    {"metrics": {"net": -.3, "entries": 2}}, '{"rules":[]}', "A"*20000)
             db.execute("INSERT INTO event_trials VALUES (?,?,?,?,?,?,?)",
                        (events.STUDY_VERSION, "A", "event", "snapshot", "today", "calendar",
@@ -81,6 +81,7 @@ class ArchiveOutcomeTests(unittest.TestCase):
             r = db.execute("SELECT * FROM attempts").fetchone()
             self.assertEqual(r["spec"], '{"rules":[]}')
             self.assertEqual(json.loads(r["discovered"])["metrics"], metrics)
+            self.assertEqual(json.loads(r["discovered"])["research_lineage"]["parent_id"],"p")
             event = db.execute("SELECT * FROM event_trials").fetchone()
             self.assertEqual(event["calendar"], "")
             self.assertEqual(json.loads(event["summary"])["outcome"], "historical_loss")

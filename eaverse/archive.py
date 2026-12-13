@@ -73,6 +73,8 @@ def technical_summary(row):
         # Adaptive discovery reads only these metrics, never the validation
         # outcome. Retain its input and spec so archiving does not prune parents.
         result["metrics"] = d["metrics"]
+        if "research_lineage" in d:
+            result["research_lineage"] = d["research_lineage"]
     if "return_evidence" in d and d["return_evidence"].get("sha256"):
         result["return_evidence_sha256"] = d["return_evidence"]["sha256"]
     return result
