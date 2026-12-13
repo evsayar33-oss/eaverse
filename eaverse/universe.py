@@ -181,6 +181,7 @@ def fetch(name):
 def refresh(db, market, today):
     db.execute(SOURCE_SCHEMA)
     db.execute(SEEN_SCHEMA)
+    db.execute("CREATE TABLE IF NOT EXISTS listing_observation_ledger (market TEXT NOT NULL, source TEXT NOT NULL, ledger TEXT NOT NULL, PRIMARY KEY(market,source))")
     stamp=today.isoformat()
     legacy=db.execute("SELECT * FROM listings WHERE market=?",(market.name,)).fetchone()
     # Migrate only a known individual source; keep its actual observation date.
@@ -208,6 +209,16 @@ def refresh(db, market, today):
             error=f"{type(exc).__name__}: {exc}"[:200]
         for url,symbols,issue in results:
             if symbols is not None:
+                from .universe_observations import record
+                if market.name in ("US","BIST"):
+                    row=db.execute("SELECT ledger FROM listing_observation_ledger WHERE market=? AND source=?",(market.name,url)).fetchone()
+                    ledger=json.loads(row[0]) if row else {}
+                    try:
+                        record(ledger,stamp,symbols,retain=(url==SEC))
+                        db.execute("INSERT OR REPLACE INTO listing_observation_ledger VALUES (?,?,?)",
+                                   (market.name,url,json.dumps(ledger,separators=(",",":"))))
+                    except ValueError:
+                        pass  # Existing directory refresh is unaffected; no fabricated ledger row.
                 db.execute("INSERT OR REPLACE INTO listing_sources VALUES (?,?,?,?,?,NULL)",
                            (market.name,url,stamp,stamp,json.dumps(sorted(symbols))))
                 db.executemany("""INSERT INTO listing_seen VALUES (?,?,?,?)
@@ -256,7 +267,11 @@ def refresh(db, market, today):
     seen={r[0] for r in db.execute("SELECT symbol FROM listing_seen WHERE market=?",(market.name,))}
     issues=[s["error"] for s in sources if s["error"]]
     error=error or ("; ".join(issues)[:500] if issues else None)
+    from .universe_observations import health
+    observations={r[0]:health(json.loads(r[1])) for r in db.execute(
+        "SELECT source,ledger FROM listing_observation_ledger WHERE market=?",(market.name,))}
     return sorted(catalog.union(market.symbols)), {
+        "directory_observations":observations,
         "source":"multi-source" if len(available)>1 else available[0]["source"] if available else None,
         "listing_date":date,"listed":len(catalog),"listing_error":error,"coverage_mode":mode,
         "sources":sources,"observed_listing_symbols":len(seen),
