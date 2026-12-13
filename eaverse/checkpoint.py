@@ -81,10 +81,11 @@ def release():
             time.sleep(2 ** attempt)
 
 
-def assets():
+def assets(*,include_delta=False):
     # The tagged release response already includes its uploaded assets.
-    return sorted((item for item in release()["assets"] if item.get("state", "uploaded") == "uploaded" and NAME.fullmatch(item["name"])),
-                  key=lambda item: item["name"], reverse=True)
+    return sorted((item for item in release()["assets"] if item.get("state","uploaded")=="uploaded"
+                   and (NAME.fullmatch(item["name"]) or (include_delta and item["name"].startswith("state-delta-v2-")))),
+                  key=lambda item:item["name"],reverse=True)
 
 
 def init_release():
@@ -98,24 +99,32 @@ def restore(path):
     # established checkpoint stops the job instead of discarding the audit ledger.
     bootstrap = os.getenv("EAVERSE_BOOTSTRAP") == "true"
     try:
-        items = assets()
+        items = assets(include_delta=True)
     except subprocess.CalledProcessError as exc:
         if not bootstrap or "(HTTP 404)" not in getattr(exc, "stderr", ""):
             raise
         init_release()
-        items = assets()
+        items = assets(include_delta=True)
     if not items:
         if not bootstrap:
             raise RuntimeError("research checkpoint is missing; restore it before running discovery")
         return
     if path.exists():
         raise FileExistsError(path)
-    newest = items[0]["name"]
-    path.parent.mkdir(parents=True, exist_ok=True)
+    from . import checkpoint_generation as generation
+    selected=generation.select(items)
+    newest=selected["asset"]["name"]
+    path.parent.mkdir(parents=True,exist_ok=True)
+    if selected["kind"]=="delta":
+        capacity=disk_capacity(path)
+        generation.restore_delta(selected,path,lambda item,dest:download_exact(item,dest,path),
+                                 max_bytes=capacity["max_working_ledger_bytes"])
+        print("CHECKPOINT_DELTA_RESTORE "+json.dumps({"generation":selected["generation"],"target_sha256":selected["target_sha256"]},sort_keys=True),flush=True)
+        return
     with tempfile.TemporaryDirectory(dir=path.parent) as temp:
         archive = Path(temp) / newest
         before=disk_capacity(path)
-        if items[0].get("size",0)>before["max_archive_bytes"]:
+        if selected["asset"].get("size",0)>before["max_archive_bytes"]:
             raise OSError("checkpoint archive exceeds measured available disk or GitHub asset capacity")
         gh("release", "download", TAG, "-R", repository(), "--pattern", newest, "--dir", temp)
         expected = NAME.fullmatch(newest).group(2)
@@ -293,7 +302,66 @@ def preferred_archive(path,temp,items,generation,*,allow_zstd=False):
         copy.unlink(missing_ok=True)
 
 
-def save(path,*,allow_zstd=False):
+def download_exact(item,dest,workspace):
+    """Use a private scratch path and exact release asset name; no stale fallback."""
+    dest=Path(dest);size=item["size"]
+    if size>disk_capacity(workspace)["max_archive_bytes"]:raise OSError("checkpoint download disk capacity")
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        gh("release","download",TAG,"-R",repository(),"--pattern",item["name"],"--dir",tmp)
+        p=Path(tmp)/item["name"]
+        if p.stat().st_size!=size:raise ValueError("checkpoint remote size mismatch")
+        if dest.exists():raise FileExistsError(dest)
+        p.replace(dest)
+
+
+def delta_candidate(full_archive,anchor,generation,temp,workspace):
+    """Optional one-hop delta; exact verified full archive remains fallback.
+    No delta is used when cost, measured disk or compression is unfavorable.
+    """
+    from . import checkpoint_generation as protocol,checkpoint_delta as writer,checkpoint_delta_reader as reader
+    if not anchor or not anchor["name"].endswith(".zst") or full_archive.suffix!=".zst":return None
+    if not 1<=generation-int(NAME.fullmatch(anchor["name"]).group(1))<=7:return None
+    if not shutil.which("zstd"):return None
+    try:
+        mem=int(next(x.split()[1] for x in Path("/proc/meminfo").read_text().splitlines() if x.startswith("MemAvailable:")))*1024
+    except (OSError,ValueError,StopIteration):return None
+    if mem<2*GIB:return None
+    temp=Path(temp);root=temp/"delta-work";root.mkdir()
+    cap=disk_capacity(workspace)
+    limit=min(2*GIB-1,(cap["free_bytes"]-cap["reserve_bytes"]-anchor["size"]-2*full_archive.stat().st_size)//4)
+    if limit<=0:return None
+    try:
+        base_archive=root/"anchor.zst";download_exact(anchor,base_archive,workspace)
+        if file_digest(base_archive)!=NAME.fullmatch(anchor["name"]).group(2):raise ValueError("delta anchor digest")
+        base=root/"base.sqlite";target=root/"target.sqlite"
+        for a,out in ((base_archive,base),(full_archive,target)):
+            with checkpoint_stream(a) as src,out.open("xb") as dst:
+                while data:=src.read(1024*1024):
+                    if dst.tell()+len(data)>limit:raise OSError("delta raw capacity")
+                    dst.write(data)
+        patch=root/"patch.zst";max_delta=min(limit,full_archive.stat().st_size*3//5)
+        if max_delta<=0:return None
+        row=writer.build(base,target,patch,max_bytes=max_delta,codec="zstd")
+        r={k:row[k] for k in ("block_size","base_bytes","base_sha256","target_bytes","target_sha256","delta_bytes")}
+        r.update(schema=reader.SCHEMA,base_archive_bytes=anchor["size"],base_archive_sha256=file_digest(base_archive),delta_sha256=file_digest(patch))
+        bundle=protocol.pack(root,generation,anchor,r,patch)
+        if bundle.stat().st_size*5>full_archive.stat().st_size*3:return None
+        base.unlink();target.unlink();patch.unlink()
+        selected=protocol.select([anchor,{"name":bundle.name,"size":bundle.stat().st_size}])
+        if protocol.unpack(selected,bundle,patch,limit)!=r:raise ValueError("delta bundle receipt")
+        restored=root/"restored.sqlite"
+        if reader.restore_pair(base_archive,patch,restored,r,max_bytes=limit)!=r["target_sha256"]:raise ValueError("delta exact restore")
+        print("CHECKPOINT_DELTA_CANDIDATE "+json.dumps({"generation":generation,"bundle_bytes":bundle.stat().st_size,
+              "full_bytes":full_archive.stat().st_size,"target_sha256":r["target_sha256"]},sort_keys=True),flush=True)
+        return bundle.rename(temp/bundle.name)
+    except (OSError,ValueError,sqlite3.Error,subprocess.SubprocessError) as exc:
+        print("::notice::Delta candidate unavailable; exact full checkpoint retained: "+type(exc).__name__,flush=True)
+        return None
+    finally:
+        shutil.rmtree(root)
+
+
+def save(path,*,allow_zstd=False,allow_delta=False):
     if not path.is_file():
         raise ValueError("checkpoint missing")
     # Reclaim capacity before uploading within physical storage limits. The codec
@@ -309,17 +377,31 @@ def save(path,*,allow_zstd=False):
         print("::warning::CHECKPOINT_STORAGE pressure; preserve existing ledger without optional VACUUM",flush=True)
     capacity=disk_capacity(path)
     print("CHECKPOINT_CAPACITY "+json.dumps(capacity,sort_keys=True),flush=True)
-    items = assets()
-    generation = int(NAME.fullmatch(items[0]["name"]).group(1)) + 1 if items else 1
+    items = assets(include_delta=True)
+    from . import checkpoint_generation as protocol
+    current=protocol.select(items)
+    generation=current["generation"]+1 if current else 1
+    full_items=sorted((x for x in items if NAME.fullmatch(x["name"])),key=lambda x:x["name"],reverse=True)
     with tempfile.TemporaryDirectory(dir=path.parent) as temp:
-        archive = preferred_archive(path,Path(temp),items,generation,allow_zstd=allow_zstd)
+        archive=preferred_archive(path,Path(temp),full_items,generation,allow_zstd=allow_zstd)
         if archive is None:
             archive = smallest_archive(path,Path(temp),allow_zstd=allow_zstd)
         sha = file_digest(archive)
-        if items and NAME.fullmatch(items[0]["name"]).group(2) == sha:
-            return
-        suffix = "zst" if archive.suffix == ".zst" else "gz"
-        asset_path = archive.rename(archive.with_name(f"state-{generation:020}-{sha}.sqlite.{suffix}"))
+        if current and current["kind"]=="full" and current["sha256"]==sha:return
+        suffix="zst" if archive.suffix==".zst" else "gz"
+        asset_path=None
+        if allow_delta and full_items:
+            asset_path=delta_candidate(archive,full_items[0],generation,Path(temp),path)
+        is_delta=asset_path is not None
+        if not is_delta:asset_path=archive.rename(archive.with_name(f"state-{generation:020}-{sha}.sqlite.{suffix}"))
+        sha=file_digest(asset_path)
+        # Recheck the latest generation just before publishing. Do not fork state.
+        def pin(selected):
+            if selected is None:return None
+            a=selected["asset"]
+            return selected["generation"],a["name"],a["size"],selected["sha256"]
+        if pin(protocol.select(assets(include_delta=True)))!=pin(current):
+            raise ValueError("checkpoint generation changed before publication")
         for attempt in range(4):
             try:
                 gh("release", "upload", TAG, str(asset_path), "-R", repository())
@@ -327,15 +409,19 @@ def save(path,*,allow_zstd=False):
                 upload_error = exc
             else:
                 upload_error = None
-            newest = assets()
-            if newest and newest[0]["name"] == asset_path.name:
+            newest=assets(include_delta=True)
+            selected=protocol.select(newest)
+            if selected and selected["asset"]["name"]==asset_path.name:
                 break
             if attempt == 3:
                 raise RuntimeError("checkpoint upload was not confirmed") from upload_error
             time.sleep(2 ** attempt)
-    reported_digest = newest[0].get("digest")
-    if reported_digest and reported_digest != f"sha256:{sha}":
-        raise ValueError("uploaded checkpoint digest mismatch")
+        reported_digest=selected["asset"].get("digest")
+        if reported_digest and reported_digest!=f"sha256:{sha}":raise ValueError("uploaded checkpoint digest mismatch")
+        if is_delta:
+            readback=Path(temp)/"remote-delta.zip";download_exact(selected["asset"],readback,path)
+            if file_digest(readback)!=sha:raise ValueError("published delta readback mismatch")
+            print("CHECKPOINT_DELTA_PUBLISHED "+json.dumps({"generation":generation,"name":asset_path.name,"bytes":asset_path.stat().st_size},sort_keys=True),flush=True)
     # Never rotate away a full checkpoint that an independent delta pilot pins.
     from .checkpoint_delta_publication import protected_full_hashes
     try:
@@ -343,9 +429,10 @@ def save(path,*,allow_zstd=False):
     except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
         print("::warning::Delta pilot pin inventory unavailable; skipping normal rotation",flush=True)
         return
-    for old in newest[3:]:
-        if NAME.fullmatch(old["name"]).group(2) not in protected:
-            gh("api", "--method", "DELETE", f"repos/{repository()}/releases/assets/{old['id']}")
+    # Never remove a retained delta's full anchor, or a separately pinned pilot.
+    # This is the existing redundant checkpoint rotation, not research-history deletion.
+    for old in protocol.rotation(newest,protected):
+        gh("api","--method","DELETE",f"repos/{repository()}/releases/assets/{old['id']}")
 
 
 if __name__ == "__main__":
@@ -353,6 +440,7 @@ if __name__ == "__main__":
     parser.add_argument("action", choices=["restore", "save"])
     parser.add_argument("--db", type=Path, default=Path("runtime/research.sqlite"))
     parser.add_argument('--zstd',action='store_true',help='allow verified smaller zstd transfer encoding')
-    args = parser.parse_args()
-    if args.action=='restore':restore(args.db)
-    else:save(args.db,allow_zstd=args.zstd)
+    parser.add_argument("--delta",action="store_true",help="allow exact verified one-hop delta publication")
+    args=parser.parse_args()
+    if args.action=="restore":restore(args.db)
+    else:save(args.db,allow_zstd=args.zstd,allow_delta=args.delta)

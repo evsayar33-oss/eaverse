@@ -795,12 +795,21 @@ def audit(repo, apply=False, archive=True):
             if len(assets) >= 900:
                 alerts.append(f"Release {release['tag_name']}: {len(assets)} assets; split before 1000")
             if release['tag_name'] == 'research-state-v1':
-                checkpoints = sorted((a for a in assets if a['name'].startswith('state-')
-                                      and a['name'].endswith(('.sqlite.gz','.sqlite.zst'))), key=lambda a:a['name'])
-                if checkpoints:
-                    latest = checkpoints[-1]
-                    metrics['checkpoint_compressed_bytes'] = latest['size']
-                    if latest['size'] <= 512 * MIB:
+                import sys
+                sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+                from eaverse import checkpoint_generation as generation
+                selected=generation.select(assets)
+                if selected:
+                    latest=selected["asset"]
+                    metrics["checkpoint_compressed_bytes"]=latest["size"]
+                    if selected["kind"]=="delta":
+                        with tempfile.TemporaryDirectory() as temp:
+                            gh("release","download","research-state-v1","--repo",repo,"--pattern",latest["name"],"--dir",temp)
+                            receipt=generation.unpack(selected,Path(temp)/latest["name"],Path(temp)/"delta.zst",4*GIB)
+                            metrics["checkpoint_uncompressed_bytes"]=receipt["target_bytes"]
+                            report["checkpoint_measurement"]="verified_delta_manifest_not_expanded"
+                            report["checkpoint_generation"]=selected["generation"]
+                    elif latest['size'] <= 512 * MIB:
                         with tempfile.TemporaryDirectory() as temp:
                             gh('release', 'download', 'research-state-v1', '--repo', repo,
                                '--pattern', latest['name'], '--dir', temp)
