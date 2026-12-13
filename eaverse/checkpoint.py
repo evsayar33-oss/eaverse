@@ -84,7 +84,7 @@ def release():
 def assets(*,include_delta=False):
     # The tagged release response already includes its uploaded assets.
     return sorted((item for item in release()["assets"] if item.get("state","uploaded")=="uploaded"
-                   and (NAME.fullmatch(item["name"]) or (include_delta and item["name"].startswith("state-delta-v2-")))),
+                   and (NAME.fullmatch(item["name"]) or (include_delta and item["name"].startswith(("state-delta-v2-","state-multipart-v1-","state-part-v1-"))))),
                   key=lambda item:item["name"],reverse=True)
 
 
@@ -115,6 +115,12 @@ def restore(path):
     selected=generation.select(items)
     newest=selected["asset"]["name"]
     path.parent.mkdir(parents=True,exist_ok=True)
+    if selected["kind"]=="multipart":
+        capacity=disk_capacity(path)
+        generation.multi.restore_generation(selected,path,lambda item,dest:download_exact(item,dest,path),
+                                            max_bytes=capacity["max_working_ledger_bytes"])
+        print("CHECKPOINT_MULTIPART_RESTORE "+json.dumps({"generation":selected["generation"],"target_sha256":selected["target_sha256"]}),flush=True)
+        return
     if selected["kind"]=="delta":
         capacity=disk_capacity(path)
         generation.restore_delta(selected,path,lambda item,dest:download_exact(item,dest,path),
@@ -381,7 +387,74 @@ def delta_candidate(full_archive,anchor,generation,temp,workspace):
         shutil.rmtree(root)
 
 
-def save(path,*,allow_zstd=False,allow_delta=False):
+def generation_pin(selected):
+    if selected is None:return None
+    a=selected["asset"]
+    return selected["generation"],a["name"],a["size"],selected["sha256"]
+
+
+def publish_multipart(path,current,generation,temp):
+    """Publish immutable parts before manifest, checking each remote byte hash.
+    Only called by the explicit compatibility-gated fallback. No old remote
+    generation or part is deleted here; incomplete uploads remain uncommitted.
+    """
+    from . import checkpoint_generation as protocol,checkpoint_multipart as multipart
+    multi=protocol.multi
+    root=Path(temp)/"multipart";data=multipart.write(path,root)
+    manifest=root/"manifest.json"
+    manifest_sha=file_digest(manifest)
+    if manifest.stat().st_size>multi.MAX_MANIFEST:raise ValueError("multipart manifest size")
+    # Use one complete inventory from the same authoritative release.
+    def inventory():
+        items=assets(include_delta=True)
+        if generation_pin(protocol.select(items))!=generation_pin(current):
+            raise ValueError("checkpoint generation changed before multipart publication")
+        names={}
+        for item in items:
+            if item["name"] in names:raise ValueError("duplicate checkpoint asset")
+            names[item["name"]]=item
+        return names
+    names=inventory()
+    with tempfile.TemporaryDirectory(dir=temp,prefix="multipart-publish-") as scratch:
+        scratch=Path(scratch)
+        for row in data["parts"]:
+            name=multi.part_name(row);local=root/row["name"]
+            if name not in names:
+                staged=scratch/name
+                os.link(local,staged)
+                try:
+                    gh("release","upload",TAG,str(staged),"-R",repository())
+                except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
+                    # An ambiguous write is never blindly repeated.
+                    pass
+                finally:staged.unlink()
+                names=inventory()
+            item=names.get(name)
+            if not item or item.get("size")!=row["bytes"] or (item.get("digest") and item["digest"]!="sha256:"+row["sha256"]):
+                raise ValueError("multipart part publication identity")
+            # Verify every remote part before committing the manifest.
+            readback=scratch/"readback.gz"
+            download_exact(item,readback,path)
+            if file_digest(readback)!=row["sha256"]:raise ValueError("multipart part readback mismatch")
+            readback.unlink()
+        multi.resolve_parts(data,list(inventory().values()))
+        name=f"state-multipart-v1-{generation:020}-{data['sha256']}-{manifest_sha}.json"
+        staged=manifest.rename(root/name)
+        try:
+            gh("release","upload",TAG,str(staged),"-R",repository())
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
+            pass
+        selected=protocol.select(assets(include_delta=True))
+        if selected["kind"]!="multipart" or selected["asset"]["name"]!=name:
+            raise ValueError("multipart manifest publication unconfirmed")
+        remote=scratch/"manifest.json";download_exact(selected["asset"],remote,path)
+        proven=multi.load_manifest(selected,remote,path.stat().st_size)
+        if proven!=data:raise ValueError("multipart published manifest mismatch")
+        multi.resolve_parts(proven,selected["parts"])
+    print("CHECKPOINT_MULTIPART_PUBLISHED "+json.dumps({"generation":generation,"raw_bytes":data["bytes"],"parts":len(data["parts"]),"target_sha256":data["sha256"]}),flush=True)
+
+
+def save(path,*,allow_zstd=False,allow_delta=False,allow_multipart=False):
     if not path.is_file():
         raise ValueError("checkpoint missing")
     # Reclaim capacity before uploading within physical storage limits. The codec
@@ -405,7 +478,13 @@ def save(path,*,allow_zstd=False,allow_delta=False):
     with tempfile.TemporaryDirectory(dir=path.parent) as temp:
         archive=preferred_archive(path,Path(temp),full_items,generation,allow_zstd=allow_zstd)
         if archive is None:
-            archive = smallest_archive(path,Path(temp),allow_zstd=allow_zstd)
+            try:
+                archive = smallest_archive(path,Path(temp),allow_zstd=allow_zstd)
+            except RuntimeError as exc:
+                if not allow_multipart or str(exc)!="no checkpoint archive fits measured capacity" or not isinstance(exc.__cause__,OSError):
+                    raise
+                publish_multipart(path,current,generation,Path(temp))
+                return
         sha = file_digest(archive)
         if current and current["kind"]=="full" and current["sha256"]==sha:return
         suffix="zst" if archive.suffix==".zst" else "gz"
@@ -460,4 +539,4 @@ if __name__ == "__main__":
     parser.add_argument("--delta",action="store_true",help="allow exact verified one-hop delta publication")
     args=parser.parse_args()
     if args.action=="restore":restore(args.db)
-    else:save(args.db,allow_zstd=args.zstd,allow_delta=args.delta)
+    else:save(args.db,allow_zstd=args.zstd,allow_delta=args.delta,allow_multipart=args.multipart)

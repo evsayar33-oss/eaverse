@@ -873,7 +873,16 @@ def audit(repo, apply=False, archive=True):
                 if selected:
                     latest=selected["asset"]
                     metrics["checkpoint_compressed_bytes"]=latest["size"]
-                    if selected["kind"]=="delta":
+                    if selected["kind"]=="multipart":
+                        with tempfile.TemporaryDirectory() as temp:
+                            gh("release","download","research-state-v1","--repo",repo,"--pattern",latest["name"],"--dir",temp)
+                            data=generation.multi.load_manifest(selected,Path(temp)/latest["name"],2**63-1)
+                            pins=generation.multi.resolve_parts(data,selected["parts"])
+                            metrics["checkpoint_compressed_bytes"]=latest["size"]+sum(a["size"] for a in pins.values())
+                            metrics["checkpoint_uncompressed_bytes"]=data["bytes"]
+                            report["checkpoint_measurement"]="verified_multipart_manifest_not_expanded"
+                            report["checkpoint_generation"]=selected["generation"]
+                    elif selected["kind"]=="delta":
                         with tempfile.TemporaryDirectory() as temp:
                             gh("release","download","research-state-v1","--repo",repo,"--pattern",latest["name"],"--dir",temp)
                             receipt=generation.unpack(selected,Path(temp)/latest["name"],Path(temp)/"delta.zst",4*GIB)

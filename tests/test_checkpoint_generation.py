@@ -67,3 +67,32 @@ class GenerationTests(unittest.TestCase):
             bundle.write_bytes(b"bad")
             with self.assertRaises(ValueError):G.restore_delta(selected,root/"bad.sqlite",download,max_bytes=1024**2)
             self.assertFalse((root/"bad.sqlite").exists())
+
+    def test_multipart_manifest_last_and_exact_restore(self):
+        from eaverse import checkpoint_multipart as M
+        with tempfile.TemporaryDirectory() as d,patch.object(M,"headroom",return_value=10*M.GIB):
+            root=Path(d);db=root/"source.sqlite"
+            with sqlite3.connect(db) as con:
+                con.execute("create table x(a)")
+                con.execute("insert into x values(1)")
+            remote=root/"remote";remote.mkdir();scratch=root/"scratch";scratch.mkdir()
+            uploaded=[]
+            def inventory(*,include_delta=False):
+                return [{"name":p.name,"size":p.stat().st_size,"state":"uploaded","digest":"sha256:"+M.file_sha(p)} for p in remote.iterdir()]
+            def upload(*args):
+                self.assertEqual(args[:2],("release","upload"))
+                p=Path(args[3]);shutil.copyfile(p,remote/p.name);uploaded.append(p.name)
+                if G.multi.MANIFEST.fullmatch(p.name):self.assertTrue(all(G.multi.PART.fullmatch(n) for n in uploaded[:-1]))
+                else:self.assertIsNone(G.select(inventory()))
+                return ""
+            def download(item,dest,workspace=None):shutil.copyfile(remote/item["name"],dest)
+            with patch.object(C,"assets",side_effect=inventory),patch.object(C,"gh",side_effect=upload),patch.object(C,"download_exact",side_effect=download),patch.object(C,"repository",return_value="owner/repo"):
+                C.publish_multipart(db,None,1,scratch)
+            selected=G.select(inventory());self.assertEqual(selected["kind"],"multipart")
+            self.assertTrue(G.multi.MANIFEST.fullmatch(uploaded[-1]))
+            out=root/"out.sqlite"
+            self.assertEqual(G.multi.restore_generation(selected,out,download,max_bytes=1024**2),M.file_sha(db))
+            self.assertEqual(out.read_bytes(),db.read_bytes())
+            with self.assertRaises(ValueError):G.multi.restore_generation({**selected,"parts":[]},root/"missing.sqlite",download,max_bytes=1024**2)
+            self.assertFalse((root/"missing.sqlite").exists())
+            self.assertEqual(G.rotation(inventory()),[])
