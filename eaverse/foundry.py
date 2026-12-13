@@ -69,35 +69,50 @@ def plan(asset, frame, lane, position):
             "size":rng.choice((.25,.5,1.)), "risk":risk}
 
 
-def adaptive_plan(db, asset, frame, lane, position):
-    """Every other parameter/grammar turn explores; the other mutates a
-    discovery-only parent. Validation metrics are never read for selection."""
+def adaptive_plan(db, asset, frame, lane, position, *, lineage=False):
+    """Alternate novel hypotheses and positive discovery-only parent variants.
+
+    Rotate among diverse high-quality parents; never use retrospective
+    validation or forward/PAPER outcomes to choose a parent.
+    """
+    import math
     spec=plan(asset,frame,lane,position)
-    if lane == "risk" or position % 2 == 0:
-        return spec
+    parent_id=None
+    def result():
+        return (spec,parent_id) if lineage else spec
+    if position % 2 == 0:
+        return result()
     parents=[]
     for row in db.execute("SELECT id,spec,discovered FROM attempts WHERE version=? AND asset=? AND family=? AND spec<>'' ORDER BY rowid DESC LIMIT 100",
                           (VERSION,asset,"coverage:"+frame+":"+lane)):
         report=json.loads(row["discovered"]).get("metrics",{})
-        if report.get("entries",0)>=2 and report.get("status")=="evaluated":
-            score=report["net"]-report["drawdown"]
-            parents.append((score,row["id"],json.loads(row["spec"])))
+        net,dd=report.get("net"),report.get("drawdown")
+        if (report.get("entries",0)>=2 and report.get("status")=="evaluated"
+                and type(net) in (float,int) and math.isfinite(net) and net>0
+                and type(dd) in (float,int) and math.isfinite(dd) and dd>=0):
+            parents.append((net-dd,row["id"],json.loads(row["spec"])))
     if not parents:
-        return spec
-    _,parent_id,parent=max(parents,key=lambda x:(x[0],x[1]))
+        return result()
+    pool=sorted(parents,key=lambda x:(x[0],x[1]),reverse=True)[:5]
+    _,parent_id,parent=pool[(position//2)%len(pool)]
     rng=random.Random(research.digest([VERSION,asset,frame,lane,position,parent_id]))
-    # Jointly mutate two or more dimensions while keeping the original rule family.
-    slot=rng.randrange(len(parent["rules"]))
-    old=parent["rules"][slot]
-    parent["rules"][slot]=choose_rule(frame,old[1] if old[0]=="surface" else old[0],rng)
-    parent["confirmation"]=spec["confirmation"]
-    parent["size"]=spec["size"]
-    parent["direction"]=spec["direction"]
-    if lane=="grammar":
-        parent["logic"]=spec["logic"]
+    if lane=="risk":
         parent["risk"]=spec["risk"]
-    # Parent provenance is stored outside the trial identity.
-    return parent
+        parent["size"]=spec["size"]
+    else:
+        slot=rng.randrange(len(parent["rules"]))
+        old=parent["rules"][slot]
+        parent["rules"][slot]=choose_rule(frame,old[1] if old[0]=="surface" else old[0],rng)
+        parent["confirmation"]=spec["confirmation"]
+        parent["size"]=spec["size"]
+        parent["direction"]=spec["direction"]
+        if lane=="grammar":
+            parent["logic"]=spec["logic"]
+            parent["risk"]=spec["risk"]
+    spec=parent
+    if research.digest([VERSION,spec])==parent_id:
+        spec=plan(asset,frame,lane,position);parent_id=None
+    return result()
 
 
 def warmup(spec):
@@ -343,6 +358,7 @@ def run_asset(db,asset,market,bars,deadline=None):
     db.execute(coverage.SCHEMA)
     db.execute(coverage.PENDING)
     db.execute('CREATE TABLE IF NOT EXISTS foundry_frozen (asset TEXT,timeframe TEXT,lane TEXT,position INTEGER,spec TEXT,PRIMARY KEY(asset,timeframe,lane,position))')
+    db.execute('CREATE TABLE IF NOT EXISTS foundry_lineage (asset TEXT,timeframe TEXT,lane TEXT,position INTEGER,parent_id TEXT NOT NULL,PRIMARY KEY(asset,timeframe,lane,position))')
     result={}
     for frame in coverage.FRAMES:
         current=bars if frame=="1d" else coverage.weekly(bars)
@@ -356,7 +372,14 @@ def run_asset(db,asset,market,bars,deadline=None):
             for offset,new in ([(retry[0],False)] if retry else [])+[(pos,True)]:
                 frozen_args=(asset,frame,lane,offset)
                 frozen=db.execute('SELECT spec FROM foundry_frozen WHERE asset=? AND timeframe=? AND lane=? AND position=?',frozen_args).fetchone()
-                spec=json.loads(frozen[0]) if frozen else adaptive_plan(db,asset,frame,lane,offset)
+                if frozen:
+                    spec=json.loads(frozen[0])
+                    link=db.execute('SELECT parent_id FROM foundry_lineage WHERE asset=? AND timeframe=? AND lane=? AND position=?',frozen_args).fetchone()
+                    parent_id=link[0] if link else None
+                else:
+                    spec,parent_id=adaptive_plan(db,asset,frame,lane,offset,lineage=True)
+                    if parent_id:
+                        db.execute('INSERT OR REPLACE INTO foundry_lineage VALUES (?,?,?,?,?)',(*frozen_args,parent_id))
                 ident=research.digest([VERSION,spec])
                 minimum=warmup(spec)
                 key=frame+":"+lane
@@ -383,6 +406,8 @@ def run_asset(db,asset,market,bars,deadline=None):
                 ev={"discovery":train_path,"validation":valid_path}
                 ev["sha256"]=research.digest(ev)
                 report={"pass":False,"metrics":train,"return_evidence":ev,"paper_eligible":False}
+                if parent_id:
+                    report["research_lineage"]={"parent_id":parent_id,"selection":"positive_discovery_only","position":offset}
                 validation={"metrics":valid,"retrospective_only":True,"paper_eligible":False}
                 db.execute("INSERT INTO attempts VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                            (VERSION,asset,ident,"coverage:"+key,research.canonical(spec),market.source,
