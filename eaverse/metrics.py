@@ -7,6 +7,19 @@ import math
 import numpy as np
 
 
+def capital_usage(weights):
+    """Descriptive notional exposure, not margin or realized cash returns."""
+    w = np.asarray(weights, dtype=float)
+    if not len(w) or not np.isfinite(w).all():
+        return dict(time_in_market=None, mean_gross_exposure=None,
+                    mean_unallocated_notional_proxy=None, long_fraction=None, short_fraction=None)
+    g = np.abs(w)
+    return dict(time_in_market=float((g > 0).mean()),
+                mean_gross_exposure=float(g.mean()),
+                mean_unallocated_notional_proxy=float(np.maximum(1 - g, 0).mean()),
+                long_fraction=float((w > 0).mean()), short_fraction=float((w < 0).mean()))
+
+
 def describe(returns, exposure, periods):
     net = returns.to_numpy(dtype=float)
     weights = exposure.reindex(returns.index).to_numpy(dtype=float)
@@ -31,6 +44,7 @@ def describe(returns, exposure, periods):
     gross_profit = sum(value for value in closed if value > 0)
     gross_loss = -sum(value for value in closed if value < 0)
     return {
+        **capital_usage(weights),
         "sharpe": sharpe, "sortino": sortino, "volatility": annualized_volatility,
         "exposure": float(weights.mean()) if len(weights) else None,
         "trade_win_rate": sum(value > 0 for value in closed) / len(closed) if closed else None,
