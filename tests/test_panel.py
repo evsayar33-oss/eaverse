@@ -114,6 +114,16 @@ class PanelTests(unittest.TestCase):
                 self.assertEqual(app.metric[0].value, "3")
                 self.assertIn("2 teknik", app.success[0].value)
 
+    def test_capital_usage_is_signed_and_does_not_infer_from_returns(self):
+        result = metrics.capital_usage([1., 0., -.5, -2.])
+        self.assertEqual(result["time_in_market"], .75)
+        self.assertEqual(result["mean_gross_exposure"], .875)
+        self.assertEqual(result["mean_unallocated_notional_proxy"], .375)
+        self.assertEqual(result["long_fraction"], .25)
+        self.assertEqual(result["short_fraction"], .5)
+        self.assertIsNone(metrics.capital_usage([float("nan")])["time_in_market"])
+        self.assertIsNone(metrics.capital_usage([])["time_in_market"])
+
     def test_trade_statistics_include_explicit_exit_fees(self):
         returns = pd.Series([0.10, -0.02, -0.05, -0.01, 0.0])
         weights = pd.Series([1.0, 0.0, 1.0, 0.0, 0.0])
