@@ -73,7 +73,7 @@ jobs:
         id: discover
         # Ceilings only: the engine sizes each run from the last five measured runs.
         # Future PAPER bars are never backfilled.
-        run: python -m eaverse.engine --budget 96 --event-budget 18 --assets-per-market 72
+        run: PEER_EXIT_LEARNING=1 python -m eaverse.engine --budget 96 --event-budget 18 --assets-per-market 72
       - name: Archive completed research groups
         id: archival
         continue-on-error: true
