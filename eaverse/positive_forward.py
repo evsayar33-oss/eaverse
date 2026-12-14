@@ -33,6 +33,8 @@ INSUFFICIENT=PREFIX+"insufficient"
 EXCLUDED=PREFIX+"excluded"
 WAITING=(QUEUED,PREFIX+"waiting_source",PREFIX+"waiting_history",PREFIX+"waiting_calendar")
 PRE_JOINT_CATALOG_EXECUTOR_HASH="27f4795eea6b1542c1791642c59ef44cc66262d1fbe6d2536b6fa2340e0e7a3b"
+PRE_ADAPTIVE_DISCOVERY_EXECUTOR_HASH="6d54111cc1e8c0ad0c77fa1c48d45cf44244de51c00a53f96c4a8be33c59fa61"
+PRE_COMPAT_FIX_EXECUTOR_HASH="e5a303fd69c26854c21da284bb735d1e0de3bd5f9b6a4b292cd0e049c6a890bc"
 PRE_EXACT_CATALOG_EXECUTOR_HASH="b24309ade278f2c953d46c6b415ca63b0a03b48cd4c4dbf5c022797bc239ad40"
 PRE_MULTIFRAME_EXECUTOR_HASH="696034cdd315fb109202a960bf3e9e6f5efd9edffd23bd0c27f7362f84bdb383"
 TARGET=90
@@ -46,6 +48,10 @@ CREATE TABLE IF NOT EXISTS positive_forward_origin(
 CREATE TABLE IF NOT EXISTS positive_forward_restarts(
  version TEXT NOT NULL,asset TEXT NOT NULL,id TEXT NOT NULL,stamp TEXT NOT NULL,
  previous TEXT NOT NULL,reason TEXT NOT NULL, PRIMARY KEY(version,asset,id,stamp));
+CREATE TABLE IF NOT EXISTS positive_forward_compatibility_rechecks(
+ version TEXT NOT NULL,asset TEXT NOT NULL,id TEXT NOT NULL,
+ repair_sha TEXT NOT NULL,previous_checked TEXT,scheduled TEXT NOT NULL,
+ PRIMARY KEY(version,asset,id,repair_sha));
 """
 
 
@@ -136,15 +142,30 @@ def seed(db,now):
     return added
 
 
-@lru_cache(maxsize=1)
-def executor_hash():
-    # Only the independent prospective executable is frozen here.
-    return hashlib.sha256((native.adapter_hash()+inspect.getsource(advance)+inspect.getsource(prepare)+
+def _executor_digest(adapter):
+    return hashlib.sha256((adapter+inspect.getsource(advance)+inspect.getsource(prepare)+
                            inspect.getsource(known_risk)+VERSION+str((TARGET,MAX_TARGET))).encode()).hexdigest()
 
 
+@lru_cache(maxsize=1)
+def executor_hash():
+    # Only the independent prospective executable is frozen here.
+    return _executor_digest(native.adapter_hash())
+
+
+@lru_cache(maxsize=1)
+def discovery_only_predecessors():
+    if native.discovery_only_predecessors()!=(native.PRE_ADAPTIVE_DISCOVERY_ADAPTER_HASH,native.PRE_COMPAT_FIX_ADAPTER_HASH):
+        return ()
+    old=_executor_digest(native.PRE_ADAPTIVE_DISCOVERY_ADAPTER_HASH)
+    recent=_executor_digest(native.PRE_COMPAT_FIX_ADAPTER_HASH)
+    if (old,recent)!=(PRE_ADAPTIVE_DISCOVERY_EXECUTOR_HASH,PRE_COMPAT_FIX_EXECUTOR_HASH):
+        return ()
+    return old,recent
+
+
 def executor_compatible(row,state):
-    if state["executor_sha256"] in (executor_hash(),PRE_JOINT_CATALOG_EXECUTOR_HASH):
+    if state["executor_sha256"] in (executor_hash(),PRE_JOINT_CATALOG_EXECUTOR_HASH,*discovery_only_predecessors()):
         return True
     # The old byte-exact executor is compatible only for previously supported
     # specifications; new higher-frame rules must carry a new registration.
@@ -313,7 +334,28 @@ def promote(db,row,bars,market,dates,cutoffs,now):
     return native.register_conditional(db,row,bars,market,dates,now,spec,current,q,names)
 
 
+def schedule_discovery_compatibility_recheck(db,now):
+    """Retry affected held rows once for this repair, keeping the frozen state.
+    No status promotion, no source/cost substitutions, no replayed past bars.
+    """
+    hashes=discovery_only_predecessors()
+    if not hashes:return 0
+    count=0
+    for row in list(db.execute("""SELECT version,asset,id,checked FROM native_paper_candidates
+        WHERE status=? AND reason='frozen prospective executor/source/cost changed'
+          AND json_extract(forward,'$.executor_sha256') IN (?,?)""",(HOLD,*hashes))):
+        args=(row["version"],row["asset"],row["id"])
+        added=db.execute("INSERT OR IGNORE INTO positive_forward_compatibility_rechecks VALUES (?,?,?,?,?,?)",
+                         (*args,executor_hash(),row["checked"],now.isoformat())).rowcount
+        if added:
+            db.execute("UPDATE native_paper_candidates SET checked=NULL WHERE version=? AND asset=? AND id=?",args)
+            count+=1
+    if count:print("FORWARD_COMPATIBILITY_RECHECK",count,flush=True)
+    return count
+
+
 def priority_assets(db,market,today):
+    schedule_discovery_compatibility_recheck(db,datetime.now(UTC))
     statuses=(ACTIVE,HOLD,POSITIVE,INSUFFICIENT,*WAITING)
     slots=",".join("?" for _ in statuses)
     return [r[0].split(":",1)[1] for r in db.execute(f"""SELECT asset FROM native_paper_candidates
@@ -330,6 +372,7 @@ def note_unavailable(db,asset,error,now):
 
 
 def run(db,panel,markets,dates,cutoffs,now,seconds):
+    schedule_discovery_compatibility_recheck(db,now)
     deadline=time.monotonic()+seconds;counts=defaultdict(int)
     groups=((ACTIVE,HOLD),(POSITIVE,INSUFFICIENT,*WAITING))
     for i,group in enumerate(groups):

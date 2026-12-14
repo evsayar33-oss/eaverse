@@ -4,7 +4,7 @@ on:
     - cron: '17 6 * * *'
   workflow_dispatch:
   push:
-    branches: [main, 'fix/guardian-*']
+    branches: [main, 'fix/guardian-*', 'fix/frozen-forward-discovery-compat-20261214']
     paths: ['scripts/repo_guardian.py', 'scripts/resource_probe.py', 'scripts/test_repo_guardian.py', 'scripts/critical_incidents.py', 'scripts/test_critical_incidents.py', '.github/workflows/critical_incidents.yml', '.github/workflows/repository_guardian.yml']
   pull_request:
     paths: ['scripts/repo_guardian.py', 'scripts/resource_probe.py', 'scripts/test_repo_guardian.py', 'scripts/critical_incidents.py', 'scripts/test_critical_incidents.py', '.github/workflows/critical_incidents.yml', '.github/workflows/repository_guardian.yml']

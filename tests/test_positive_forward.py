@@ -129,6 +129,51 @@ class PositiveForwardTests(unittest.TestCase):
         self.assertEqual(pf.summary(self.db)["counts"],{"conditional_handoff":1})
         self.assertEqual(self.db.execute("SELECT count(*) FROM paper").fetchone()[0],0)
 
+    def test_exact_discovery_only_predecessor_and_unchanged_epoch(self):
+        import ast, subprocess
+        pin="6c618f190c9d8bf2369c2ba9693b60db4e08ce7e"
+        # CI checks out history; prove the only old/current Foundry differences
+        # are proposal generation, never warmup, signals, desired or execution.
+        if os.getenv("CI")=="true":
+            old=subprocess.check_output(["git","show",pin+":eaverse/foundry.py"])
+            new=Path(foundry.__file__).read_bytes()
+            def executable_ast(raw):
+                tree=ast.parse(raw)
+                tree.body=[node for node in tree.body if not (isinstance(node,ast.FunctionDef) and node.name in ("adaptive_plan","run_asset"))]
+                return ast.dump(tree,include_attributes=False)
+            self.assertEqual(executable_ast(old),executable_ast(new))
+            self.assertEqual(native._adapter_digest(prior_advance=native._pre_compat_advance_source(),prior_foundry=old),
+                             native.PRE_ADAPTIVE_DISCOVERY_ADAPTER_HASH)
+        self.assertEqual(native.discovery_only_predecessors(),(native.PRE_ADAPTIVE_DISCOVERY_ADAPTER_HASH,native.PRE_COMPAT_FIX_ADAPTER_HASH))
+        self.assertEqual(pf.discovery_only_predecessors(),(pf.PRE_ADAPTIVE_DISCOVERY_EXECUTOR_HASH,pf.PRE_COMPAT_FIX_EXECUTOR_HASH))
+        row=self.register_low()
+        state=json.loads(row["forward"])
+        state["executor_sha256"]=pf.PRE_ADAPTIVE_DISCOVERY_EXECUTOR_HASH
+        self.db.execute("UPDATE native_paper_candidates SET forward=?,status=?,reason=?,checked=?",
+                        (json.dumps(state),pf.HOLD,"frozen prospective executor/source/cost changed",self.now.isoformat()))
+        self.assertEqual(pf.schedule_discovery_compatibility_recheck(self.db,self.now),1)
+        self.assertEqual(pf.schedule_discovery_compatibility_recheck(self.db,self.now),0)
+        self.assertEqual(candidate(self.db)["status"],pf.HOLD)
+        self.assertEqual(json.loads(candidate(self.db)["forward"]),state)
+        more=frame(1630)
+        self.assertEqual(pf.run(self.db,{A:more},{A:M},{},{},now_for(more),10),{pf.ACTIVE:1})
+        actual=json.loads(candidate(self.db)["forward"])
+        self.assertEqual(actual["registered_date"],state["registered_date"])
+        self.assertEqual(actual["observed_bars"],30)
+        revised=frame(1631);revised.iloc[0,0]*=1.001
+        self.assertEqual(pf.run(self.db,{A:revised},{A:M},{},{},now_for(revised),10),{pf.HOLD:1})
+        self.assertEqual(json.loads(candidate(self.db)["forward"]),actual)
+
+    def test_discovery_only_native_compatibility_does_not_allow_unknown_hash(self):
+        seed(self.db,coverage.VERSION,COVERAGE,A,self.bars)
+        native.harvest(self.db);native.run(self.db,{A:self.bars},{A:M},{},{},self.now)
+        state=json.loads(candidate(self.db)["forward"])
+        state["adapter_sha256"]=native.PRE_ADAPTIVE_DISCOVERY_ADAPTER_HASH
+        self.db.execute("UPDATE native_paper_candidates SET forward=?",(json.dumps(state),))
+        more=frame(1620)
+        self.assertEqual(native.run(self.db,{A:more},{A:M},{},{},now_for(more))["outcomes"],{native.ACTIVE:1})
+        self.assertFalse(pf.executor_compatible(candidate(self.db),{"executor_sha256":"0"*64}))
+
     def test_existing_conditional_adapter_compatible(self):
         seed(self.db,coverage.VERSION,COVERAGE,A,self.bars)
         native.harvest(self.db);native.run(self.db,{A:self.bars},{A:M},{},{},self.now)
