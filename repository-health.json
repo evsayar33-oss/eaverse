@@ -1,28 +1,22 @@
 {
   "repository": "evsayar33-oss/eaverse",
-  "observed_at": "2026-12-14T09:10:03.387211+00:00",
+  "observed_at": "2026-12-14T11:05:33.943484+00:00",
   "metrics": {
-    "repository_bytes": 3511296,
+    "repository_bytes": 3618816,
     "cache_bytes": 0,
-    "artifact_bytes": 1533221099,
-    "artifact_count": 221,
-    "release_count": 118,
-    "release_asset_bytes": 3140822133,
-    "checkpoint_compressed_bytes": 106130265,
-    "checkpoint_uncompressed_bytes": 1822171136,
+    "artifact_bytes": 101806832,
+    "artifact_count": 220,
+    "release_count": 121,
+    "release_asset_bytes": 3211614138,
+    "checkpoint_compressed_bytes": 115055572,
+    "checkpoint_uncompressed_bytes": 1885499392,
     "recovery_store_largest_tree_bytes": 0,
     "recovery_store_max_file_bytes": 0
   },
-  "alerts": [
-    "artifact_bytes: 1533221099 >= operational warning budget 419430400"
-  ],
+  "alerts": [],
   "errors": [],
   "repaired": [],
   "archives": [
-    {
-      "id": 16046516765,
-      "tag": "evidence-archive-32093033"
-    },
     {
       "id": 16106209103,
       "tag": "evidence-archive-32212418"
@@ -162,6 +156,18 @@
     {
       "id": 16720990323,
       "tag": "evidence-archive-33441980"
+    },
+    {
+      "id": 16736780523,
+      "tag": "evidence-archive-33473561"
+    },
+    {
+      "id": 16736984099,
+      "tag": "evidence-archive-33473968"
+    },
+    {
+      "id": 16742160300,
+      "tag": "evidence-archive-33484320"
     }
   ],
   "billing_quota": "unknown: account billing permission required",
@@ -175,20 +181,43 @@
   },
   "archive_plan": {
     "lookahead_days": 7.0,
-    "baseline_count": 2,
+    "baseline_count": 3,
     "early_selected": 0,
-    "selected_count": 2,
+    "selected_count": 3,
     "assumed_service_per_run": 20,
     "observed_cadence_days": 1.0,
     "service_basis": "BASELINE_ASSUMPTION",
     "projected_shortfall_before_action": 0,
     "required_today": 0,
     "applied": true,
-    "completed": 2,
+    "completed": 3,
     "early_archived": 0,
     "pending_selected": 0
   },
-  "archive_candidates": 2,
+  "retired_redundant_artifacts": [
+    {
+      "id": 16696267704,
+      "tag": "evidence-archive-33392535",
+      "bytes": 479677637,
+      "sha256": "18ea36fa003b80256319f4599d7fbe7cad69cac115618218ee7d1320e2215ab4",
+      "status": "VERIFIED_REDUNDANT_TEMPORARY_COPY_RETIRED"
+    },
+    {
+      "id": 16694045481,
+      "tag": "evidence-archive-33388090",
+      "bytes": 479156406,
+      "sha256": "d74e4cacdf932469f549492b9d7844ba2c42167e62c51efa3765161b27dcdea5",
+      "status": "VERIFIED_REDUNDANT_TEMPORARY_COPY_RETIRED"
+    },
+    {
+      "id": 16693849206,
+      "tag": "evidence-archive-33387698",
+      "bytes": 479111230,
+      "sha256": "9ebb5aaa875566a49c1d45f4ffeb4dda00d01910584bbb090b64f9ec21d19b3a",
+      "status": "VERIFIED_REDUNDANT_TEMPORARY_COPY_RETIRED"
+    }
+  ],
+  "archive_candidates": 3,
   "archive_pending": 0,
   "workflow_repair_receipts": [],
   "workflow_states": {
@@ -218,7 +247,7 @@
     ".github/workflows/watchdog.yml": "active"
   },
   "checkpoint_measurement": "verified_delta_manifest_not_expanded",
-  "checkpoint_generation": 121,
+  "checkpoint_generation": 124,
   "release_inventory_status": "MEASURED",
   "archive_restore": {
     "status": "VERIFIED",
@@ -227,9 +256,9 @@
     "verified_at": "2026-12-13T18:20:33.207263+00:00",
     "bytes": 774735,
     "sha256": "1fd3b228d2a5e5d0088a3be82569e6b09af03cfe5b26a27adab7db2feb7bea2a",
-    "eligible_count": 115,
+    "eligible_count": 118,
     "sample_interval_days": 1,
-    "nominal_sweep_days": 115,
+    "nominal_sweep_days": 118,
     "sweep_cursor": 14705607901,
     "pending": {},
     "pending_count": 0,
@@ -677,6 +706,16 @@
         },
         "sha256": "23d73eec6565e348d071072ea6ec34a0a78734c65654791c5bb198ab584596da"
       },
+      "3e3cb8f14c26d378115d0a1c2051310985a1792a": {
+        "rows": [],
+        "recovery": {
+          "bytes": 0,
+          "files": 0,
+          "max_file_bytes": 0,
+          "compressed_bytes": 0
+        },
+        "sha256": "77cb7eb9883e61928c22bfbb58d4f516e2bcf63014862dde77afd46861a6b3b5"
+      },
       "f78b487b90d91cfcdabe4c6f106b72a05aae2c7a": {
         "rows": [],
         "recovery": {
@@ -686,6 +725,16 @@
           "compressed_bytes": 0
         },
         "sha256": "915390a846edc744f7bab4fa4797ef6a4cdac501e2d670867a9b9fe5b991e1ef"
+      },
+      "3e699b0ed2bd9d5c8453769206bd1c5fea34ddb4": {
+        "rows": [],
+        "recovery": {
+          "bytes": 0,
+          "files": 0,
+          "max_file_bytes": 0,
+          "compressed_bytes": 0
+        },
+        "sha256": "210923a3dd3e7b54fa4699fe974bbb0d5060519e1f69b5d00c7196efc335a10a"
       },
       "9dd7fc87f7bd53df82903c27073c6ec1e4865642": {
         "rows": [],
@@ -856,6 +905,16 @@
           "compressed_bytes": 0
         },
         "sha256": "e255622b94dbd7b576840d43072ce4cc03aa35f955a9195097b0dd85c1d806b9"
+      },
+      "f2b5830ed4ab3b9beb731e150c394f56274c1de9": {
+        "rows": [],
+        "recovery": {
+          "bytes": 0,
+          "files": 0,
+          "max_file_bytes": 0,
+          "compressed_bytes": 0
+        },
+        "sha256": "69f708a508aa8e7e071ebfd175aa70c8dc2c25d2345d0b50c1bcc79c0663d80b"
       },
       "f2ae4375c5cfe6f841a0e4d25679794164ed812b": {
         "rows": [],
@@ -1157,7 +1216,7 @@
         },
         "sha256": "d8950fc2c03b4b089dbacf8efc296b0be553e3dff7640befe92b9da9216165c5"
       },
-      "087feffe62d150145764569b2d6f72ce83766b30": {
+      "40baa5f6b86856643825268e3305a0bcdda82ff1": {
         "rows": [],
         "recovery": {
           "bytes": 0,
@@ -1165,7 +1224,7 @@
           "max_file_bytes": 0,
           "compressed_bytes": 0
         },
-        "sha256": "bc56c59cacd4cb934580415e9099fb41994ea3bcca611d2916b6256df8e19e8f"
+        "sha256": "a53807bf9ef39e592368f96f66fda9e31090c06b05774912e39e99f01e68ba4e"
       },
       "7f6c85234d88cf41a0b569e45eae5d932876f48d": {
         "rows": [],
@@ -1207,7 +1266,7 @@
         },
         "sha256": "15bac5737774d587ecf29592e69566920beed658ccf55e1c3abee8a653935293"
       },
-      "8fce252ff350af458c151ce4597dbf596cec990d": {
+      "efbfaae3bdc812209b5cce82a915ffd631ed8370": {
         "rows": [],
         "recovery": {
           "bytes": 0,
@@ -1215,7 +1274,7 @@
           "max_file_bytes": 0,
           "compressed_bytes": 0
         },
-        "sha256": "d7db066afaa2f8787b100d444d3d4950b434101d69595e71eb049db7fb4042e2"
+        "sha256": "f92d95582cd916e8b1102f9529ac1bd53e7056863ad8cc0213581cde11959d23"
       },
       "d5906c4cce1f4a9ac93c274ad4721048df67f773": {
         "rows": [],
@@ -1590,10 +1649,10 @@
     }
   },
   "branch_tree_scan": {
-    "fetched": 4,
-    "reused": 130,
+    "fetched": 5,
+    "reused": 132,
     "incomplete": 0,
-    "cached_heads": 134
+    "cached_heads": 137
   },
   "recovery_tree_capacity": {
     "status": "MEASURED",
@@ -1609,32 +1668,37 @@
     "status": "FRESH_RECEIPT",
     "source_ref": "@release",
     "source_path": "research-state-v1",
-    "receipt_pin": "24933f0cf88aabbec211052daaf74cb95b6169e770f476087a14af4b931eaf11",
-    "observed_at": "2026-12-14T05:09:14.411614+00:00",
-    "age_hours": 4.01,
+    "receipt_pin": "e8f5abe2ec19dcab681e7cf965b171a0122a03d67c7619db73490e677c34cb5f",
+    "observed_at": "2026-12-14T10:17:47.993522+00:00",
+    "age_hours": 0.8,
     "freshness_budget_hours": 6,
     "source_counts": {
-      "research.new_trials": 1248,
-      "research.new_event_trials": 300,
-      "research.total_trials": 188138,
-      "research.total_event_trials": 45514
+      "research.new_trials": 1632,
+      "research.new_event_trials": 396,
+      "research.total_trials": 193030,
+      "research.total_event_trials": 46666
     },
     "source_labels": {},
     "source_failure": false,
     "research_effectiveness_verified": false,
     "trade_authorized": false,
-    "publication_progress": "FIRST_VERIFIED_RECEIPT",
-    "counter_deltas": {},
+    "publication_progress": "NEW_RECEIPT",
+    "counter_deltas": {
+      "research.new_trials": 384,
+      "research.new_event_trials": 96,
+      "research.total_trials": 4892,
+      "research.total_event_trials": 1152
+    },
     "unverified_streak": 0,
     "last_verified": {
-      "receipt_pin": "24933f0cf88aabbec211052daaf74cb95b6169e770f476087a14af4b931eaf11",
-      "observed_at": "2026-12-14T05:09:14.411614+00:00",
+      "receipt_pin": "e8f5abe2ec19dcab681e7cf965b171a0122a03d67c7619db73490e677c34cb5f",
+      "observed_at": "2026-12-14T10:17:47.993522+00:00",
       "status": "FRESH_RECEIPT",
       "source_counts": {
-        "research.new_trials": 1248,
-        "research.new_event_trials": 300,
-        "research.total_trials": 188138,
-        "research.total_event_trials": 45514
+        "research.new_trials": 1632,
+        "research.new_event_trials": 396,
+        "research.total_trials": 193030,
+        "research.total_event_trials": 46666
       }
     }
   },
@@ -1670,12 +1734,12 @@
         }
       },
       {
-        "observed_at": "2026-12-14T09:10:03.387211+00:00",
+        "observed_at": "2026-12-14T11:05:33.943484+00:00",
         "metrics": {
-          "repository_bytes": 3511296,
+          "repository_bytes": 3618816,
           "cache_bytes": 0,
-          "artifact_bytes": 1533221099,
-          "release_asset_bytes": 3140822133,
+          "artifact_bytes": 101806832,
+          "release_asset_bytes": 3211614138,
           "recovery_store_largest_tree_bytes": 0,
           "recovery_store_max_file_bytes": 0
         }
@@ -1684,43 +1748,43 @@
     "forecasts": {
       "artifact_bytes": {
         "samples": 4,
-        "intervals": 2,
-        "current_bytes": 1533221099,
+        "intervals": 3,
+        "current_bytes": 101806832,
         "warning_budget_bytes": 419430400,
         "basis": "INSUFFICIENT_HISTORY"
       },
       "cache_bytes": {
         "samples": 4,
-        "intervals": 2,
+        "intervals": 3,
         "current_bytes": 0,
         "warning_budget_bytes": 8589934592,
         "basis": "INSUFFICIENT_HISTORY"
       },
       "recovery_store_largest_tree_bytes": {
         "samples": 2,
-        "intervals": 0,
+        "intervals": 1,
         "current_bytes": 0,
         "warning_budget_bytes": 67108864,
         "basis": "INSUFFICIENT_HISTORY"
       },
       "recovery_store_max_file_bytes": {
         "samples": 2,
-        "intervals": 0,
+        "intervals": 1,
         "current_bytes": 0,
         "warning_budget_bytes": 16777216,
         "basis": "INSUFFICIENT_HISTORY"
       },
       "release_asset_bytes": {
         "samples": 2,
-        "intervals": 0,
-        "current_bytes": 3140822133,
+        "intervals": 1,
+        "current_bytes": 3211614138,
         "warning_budget_bytes": null,
         "basis": "INSUFFICIENT_HISTORY"
       },
       "repository_bytes": {
         "samples": 4,
-        "intervals": 2,
-        "current_bytes": 3511296,
+        "intervals": 3,
+        "current_bytes": 3618816,
         "warning_budget_bytes": 734003200,
         "basis": "INSUFFICIENT_HISTORY"
       }
@@ -1741,5 +1805,5 @@
     "items": {}
   },
   "default_branch_commit_age_days": 0,
-  "status": "attention"
+  "status": "ok"
 }
