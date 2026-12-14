@@ -19,6 +19,7 @@ from functools import lru_cache
 import numpy as np
 
 from . import conditional_paper as native, data, evidence_policy, recovery_risk, research
+from .forward_prefix_recovery import PrefixRecovery
 
 VERSION="positive-prospective-evidence-v1"
 PREFIX="forward_research_"
@@ -374,6 +375,7 @@ def note_unavailable(db,asset,error,now):
 def run(db,panel,markets,dates,cutoffs,now,seconds):
     schedule_discovery_compatibility_recheck(db,now)
     deadline=time.monotonic()+seconds;counts=defaultdict(int)
+    prefix_recovery=PrefixRecovery()
     groups=((ACTIVE,HOLD),(POSITIVE,INSUFFICIENT,*WAITING))
     for i,group in enumerate(groups):
         limit=min(deadline,time.monotonic()+seconds/2) if i==0 else deadline
@@ -390,7 +392,12 @@ def run(db,panel,markets,dates,cutoffs,now,seconds):
                 db.execute("SAVEPOINT positive_forward_trial")
                 try:
                     if row["status"] in (ACTIVE,HOLD):
-                        status=advance(db,row,panel[asset],markets[asset],dates,cutoffs,now)
+                        bars=panel[asset]
+                        if row["status"]==HOLD and "price prefix revised" in (row["reason"] or ""):
+                            state=json.loads(row["forward"])
+                            if executor_compatible(row,state):
+                                bars=prefix_recovery.frame(asset,markets[asset],bars,state,now,limit)
+                        status=advance(db,row,bars,markets[asset],dates,cutoffs,now)
                     elif row["status"]==POSITIVE:
                         status=promote(db,row,panel[asset],markets[asset],dates,cutoffs,now)
                     elif row["status"]==INSUFFICIENT:

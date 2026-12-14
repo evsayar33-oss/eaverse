@@ -102,6 +102,35 @@ class PositiveForwardTests(unittest.TestCase):
         self.assertEqual(r,{pf.HOLD:1},r)
         self.assertEqual(json.loads(candidate(self.db)["forward"]),state)
 
+    def test_exact_source_prefix_recovery_refuses_revision_and_reuses_one_fetch(self):
+        from dataclasses import replace
+        from time import monotonic
+        from eaverse import forward_prefix_recovery as r
+        market=replace(M,source="yahoo",calendar="XNYS")
+        full=frame(1631)
+        prefix=full.iloc[:1630]
+        state={"data_start":str(prefix.index[0].date()),"data_through":str(prefix.index[-1].date()),
+               "data_sha256":data.fingerprint(prefix),"source":"yahoo","cost_bps":market.cost_bps}
+        current=full.iloc[20:].copy()
+        repair=r.PrefixRecovery()
+        with patch.object(r.history_sources,"equities_long",return_value=full) as fetch:
+            actual=repair.frame("US:TEST",market,current,state,now_for(full),monotonic()+100)
+            self.assertEqual(data.fingerprint(actual),data.fingerprint(full))
+            self.assertIs(repair.frame("US:TEST",market,current,state,now_for(full),monotonic()+100),actual)
+            self.assertEqual(fetch.call_count,1)
+        revised=full.copy();revised.iloc[0,0]*=1.001
+        with patch.object(r.history_sources,"equities_long",return_value=full) as fetch:
+            self.assertIs(repair.frame("US:TEST",market,revised,state,now_for(full),monotonic()+100),revised)
+            fetch.assert_not_called()
+        disagreement=full.copy();disagreement.iloc[-1,0]*=1.001
+        with patch.object(r.history_sources,"equities_long",return_value=disagreement):
+            self.assertIs(r.PrefixRecovery().frame("US:TEST",market,current,state,now_for(full),monotonic()+100),current)
+        with patch.object(r.history_sources,"equities_long",return_value=revised):
+            self.assertIs(r.PrefixRecovery().frame("US:TEST",market,current,state,now_for(full),monotonic()+100),current)
+        with patch.object(r.history_sources,"equities_long") as fetch:
+            self.assertIs(r.PrefixRecovery().frame("US:TEST",market,current,state,now_for(full),monotonic()+1),current)
+            fetch.assert_not_called()
+
     def test_extension_positive_completion_handoff_and_seal(self):
         self.register_low()
         # Simulated evidence only for testing exact state machine branches.
