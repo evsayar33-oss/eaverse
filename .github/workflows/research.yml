@@ -97,13 +97,6 @@ jobs:
             runtime/report.json
             runtime/event-daily.jsonl
           retention-days: 7
-      - name: Preserve checkpoint for recovery after a publication failure
-        if: always() && steps.research_checkpoint.outcome == 'failure'
-        uses: actions/upload-artifact@v4
-        with:
-          name: checkpoint-recovery-${{ github.run_id }}
-          path: runtime/research.sqlite
-          retention-days: 2
       - name: Publish PAPER dashboard snapshot
         id: paper_panel
         continue-on-error: true
@@ -115,6 +108,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python -m eaverse.delivery
       - name: Save notification receipts
+        id: notification_checkpoint
         if: always() && steps.delivery.outcome != 'skipped'
         env:
           CONFIRMED_DB_SHA: ${{ steps.research_checkpoint.outputs.db_sha }}
@@ -128,6 +122,28 @@ jobs:
             if [[ "$EAVERSE_DELTA_WRITER" == true ]]; then args+=(--delta); fi
             python -m eaverse.checkpoint save "${args[@]}"
           fi
+      - name: Prepare compact verified recovery after either publication failure
+        id: recovery_pack
+        if: always() && (steps.research_checkpoint.outcome == 'failure' || steps.notification_checkpoint.outcome == 'failure')
+        continue-on-error: true
+        run: timeout 360s python -m eaverse.recovery_bundle pack --db runtime/research.sqlite --folder runtime/recovery-bundle
+      - name: Preserve compact checkpoint recovery
+        if: always() && steps.recovery_pack.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkpoint-recovery-compact-${{ github.run_id }}
+          path: runtime/recovery-bundle/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+      - name: Preserve original checkpoint when compact recovery cannot be verified
+        if: always() && steps.recovery_pack.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkpoint-recovery-${{ github.run_id }}
+          path: runtime/research.sqlite
+          if-no-files-found: error
+          retention-days: 2
       - name: Publish one bounded lossless delta compatibility pilot
         if: success() && github.event_name == 'schedule'
         continue-on-error: true
