@@ -19,7 +19,7 @@ MIN_INDEPENDENT_CASES = 20
 MIN_REGIMES = 2
 
 
-def _fold(cases, spec, *, root, familywise_trials, registration, prospective=False):
+def _fold(cases, spec, *, root, familywise_trials, registration, prospective=False, prior_events=None):
     if not isinstance(cases, list) or len(cases) < MIN_INDEPENDENT_CASES:
         return {"status": "INSUFFICIENT_NONOVERLAPPING_EVENTS",
                 "cases": len(cases) if isinstance(cases, list) else 0}
@@ -35,6 +35,8 @@ def _fold(cases, spec, *, root, familywise_trials, registration, prospective=Fal
         event_id = case.get("economic_event_id")
         if not isinstance(event_id, str) or not event_id or event_id in seen:
             raise ValueError("DUPLICATE_ECONOMIC_EVENT_IN_FOLD")
+        if prior_events is not None and event_id in prior_events:
+            raise ValueError("ECONOMIC_EVENT_REUSED_ACROSS_FOLDS")
         seen.add(event_id)
         known = integrity.stamp(case["publication_at_utc"])
         first_seen = integrity.stamp(case["actual_first_seen_at_utc"])
@@ -77,6 +79,8 @@ def _fold(cases, spec, *, root, familywise_trials, registration, prospective=Fal
         if not isinstance(regime, str) or not regime:
             raise ValueError("MISSING_MARKET_REGIME_LABEL")
         regimes[regime] += 1
+    if prior_events is not None:
+        prior_events.update(seen)
     count = len(cases)
     # Exact one-sided paired sign test; Bonferroni for whole registered
     # hypothesis family, not only selected survivors.
@@ -113,32 +117,37 @@ def evaluate(design, bundle, samples, *, root):
     registration = integrity.stamp(study["registered_at_utc"])
     familywise = protocol["familywise_trials"]
     folds = study["folds"]
+    prior_events = set()
     try:
         discovery = _fold(samples.get("discovery", []), folds[0], root=root,
-                          familywise_trials=familywise, registration=registration)
+                          familywise_trials=familywise, registration=registration,
+                          prior_events=prior_events)
         base["discovery"] = discovery
         if not discovery["status"].startswith("PASS"):
             return {**base, "status": "DISCOVERY_REJECTED_HOLDOUT_STAYS_SEALED"}
         validation = _fold(samples.get("validation", []), folds[1], root=root,
-                           familywise_trials=familywise, registration=registration)
+                           familywise_trials=familywise, registration=registration,
+                          prior_events=prior_events)
         base["validation"] = validation
         if not validation["status"].startswith("PASS"):
             return {**base, "status": "VALIDATION_REJECTED_HOLDOUT_STAYS_SEALED"}
         # The holdout is opened once, only after preregistered two-fold pass.
-        held = _fold(samples.get("untouched_holdout", []), folds[2], root=root,
-                     familywise_trials=familywise, registration=registration)
         base["holdout_opened"] = True
+        held = _fold(samples.get("untouched_holdout", []), folds[2], root=root,
+                     familywise_trials=familywise, registration=registration,
+                          prior_events=prior_events)
         base["untouched_holdout"] = held
         if not held["status"].startswith("PASS"):
             return {**base, "status": "HOLDOUT_REJECTED_NO_PROSPECTIVE_PROMOTION"}
         forward_spec = samples.get("prospective_window")
         if not isinstance(forward_spec, dict):
             return {**base, "status": "HOLDOUT_PASS_BUT_NO_PROSPECTIVE_EVIDENCE"}
-        if integrity.stamp(forward_spec["start_utc"]) < registration:
-            raise ValueError("PROSPECTIVE_PERIOD_PRECEDES_REGISTRATION")
+        if forward_spec != study.get("prospective_window"):
+            raise ValueError("PROSPECTIVE_WINDOW_NOT_BOUND_TO_STUDY")
         prospective = _fold(samples.get("prospective", []), forward_spec, root=root,
                             familywise_trials=familywise,
-                            registration=registration, prospective=True)
+                            registration=registration, prospective=True,
+                            prior_events=prior_events)
         base["prospective"] = prospective
         if not prospective["status"].startswith("PASS"):
             return {**base, "status": "PROSPECTIVE_REJECTED"}

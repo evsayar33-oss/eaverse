@@ -187,6 +187,11 @@ def independent_confirmation(primary, secondary, *, decision_at, max_lag_seconds
             "independent_quotes_are_not_fused_or_filled": True}
 
 
+def study_contract_digest(study):
+    """Content identity for the full declaration, not proof of registration time."""
+    return digest({k: v for k, v in study.items() if k != "study_contract_sha256"})
+
+
 def validate_study_contract(study, *, decision_at):
     """Purged, forward-only study declaration; never inspect sealed outcomes."""
     if study.get("protocol_sha256") != digest(study.get("protocol", {})):
@@ -212,8 +217,19 @@ def validate_study_contract(study, *, decision_at):
         raise ValueError("COST_CONTROL_EMBARGO_NOT_VERIFIED")
     if study.get("holdout_is_sealed") is not True or "holdout_results" in study:
         raise ValueError("HOLDOUT_PREMATURELY_EXPOSED")
+    if prior_end > stamp(decision_at):
+        raise ValueError("HISTORICAL_FOLD_AFTER_DECISION")
+    window = study.get("prospective_window")
+    if window is not None:
+        start, stop = stamp(window["start_utc"]), stamp(window["end_utc"])
+        if start >= stop or start < reg or start <= prior_end + timedelta(days=study["embargo_days"]):
+            raise ValueError("PROSPECTIVE_WINDOW_OVERLAPS_OR_PRECEDES_REGISTRATION")
+    if study.get("study_contract_sha256") != study_contract_digest(study):
+        raise ValueError("STUDY_CONTRACT_DIGEST_MISMATCH")
     return {"status": "PROTOCOL_PREREGISTERED_HOLDOUT_SEALED",
             "familywise_trials": trials, "embargo_days": study["embargo_days"],
+            "study_contract_sha256": study["study_contract_sha256"],
+            "external_registration_time_attested": False,
             "holdout_evaluated": False, "prospective_evidence": False}
 
 
@@ -327,7 +343,7 @@ def preflight(design, bundle=None, *, root=None):
                     "design": design["id"], "history": history["raw_sha256"],
                     "sources": sorted((x["source_id"], x["raw_sha256"], x["revision_id"])
                                       for x in bundle["source_receipts"]),
-                    "study": bundle["study"]["protocol_sha256"],
+                    "study": bundle["study"]["study_contract_sha256"],
                 })}
     except (KeyError, TypeError, ValueError, OSError, OverflowError) as exc:
         # No exception can elevate a flawed bundle. Do not expose vendor data.
