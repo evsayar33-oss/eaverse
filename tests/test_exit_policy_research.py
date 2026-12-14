@@ -77,3 +77,19 @@ class ExitPolicy(unittest.TestCase):
         def tampered(url,limit):
             return raw+b" " if "raw.githubusercontent" in url else read(url,limit)
         with self.assertRaises(ValueError):peer_fetch("tier1_quant_terminal","state",path,now,tampered)
+
+    def test_peer_result_can_generate_a_bounded_next_generation(self):
+        from eaverse.exit_policy_research import peer_hints,peer_designs
+        parent="adaptive_bracket_2_1_v1"
+        name="peer_"+parent+"_075"
+        row={"fixed":{"n":5},name:{"n":5,"selection":"peer_inspired_local_retrospective",
+            "matched_subset_only":True,"independent_validation":False,
+            "mean_delta_vs_fixed":.002,"mean_net_2x":.01,
+            "peer_design":{"parent":parent,"scale":.75,"local_retrospective_only":True,
+                "independent_validation":False,"trade_authorized":False}}}
+        doc={"status":"RESEARCH_ONLY","exit_replay":{"current_vintage_replay_only":True,"groups":{"A":row}}}
+        hints=peer_hints("tier1_quant_terminal",doc,{"source_blob":"a"*40})
+        self.assertEqual(hints[0]["source_scale"],.75)
+        self.assertEqual(set(peer_designs(hints)),{"peer_"+parent+"_050","peer_"+parent+"_125"})
+        row[name]["peer_design"]["trade_authorized"]=True
+        self.assertEqual(peer_hints("tier1_quant_terminal",doc,{}),[])

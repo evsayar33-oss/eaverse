@@ -128,7 +128,8 @@ PEER_SOURCES = (
 PEER_LIMIT = 12 * 1024 * 1024
 PEER_OWNER = "evsayar33-oss"
 PEER_MIN_PATHS = 3  # design hint only; NOT an alpha or acceptance threshold
-PEER_SCALES = (("075", .75), ("125", 1.25))
+PEER_SCALES = (("050", .5), ("075", .75), ("100", 1.), ("125", 1.25), ("150", 1.5), ("200", 2.))
+PEER_SCALE_TAGS={v:k for k,v in PEER_SCALES}
 
 def peer_stamp(s):
     t = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
@@ -168,24 +169,36 @@ def peer_hints(source, doc, proof):
         fixed=g.get("fixed",{})
         n=fixed.get("n")
         if type(n) is not int or n<PEER_MIN_PATHS:continue
-        for parent in ADAPTIVE:
-            v=g.get(parent,{})
-            if (v.get("n")!=n or v.get("parent_policy")!=ADAPTIVE[parent][3]
-                    or v.get("selection")!="preregistered_causal_volatility_variant"
-                    or v.get("matched_subset_only") is not True or v.get("independent_validation") is not False):
+        for name,v in sorted(g.items()):
+            if not isinstance(v,dict) or v.get("n")!=n or v.get("matched_subset_only") is not True or v.get("independent_validation") is not False:
                 continue
+            if name in ADAPTIVE:
+                parent,source_scale=name,1.
+                if (v.get("parent_policy")!=ADAPTIVE[parent][3] or
+                        v.get("selection")!="preregistered_causal_volatility_variant"):continue
+            elif name.startswith("peer_"):
+                design=v.get("peer_design",{})
+                parent,source_scale=design.get("parent"),design.get("scale")
+                if (parent not in ADAPTIVE or type(source_scale) not in (int,float) or
+                        source_scale not in PEER_SCALE_TAGS or source_scale==1. or
+                        name!=f"peer_{parent}_{PEER_SCALE_TAGS[source_scale]}" or
+                        v.get("selection")!="peer_inspired_local_retrospective" or
+                        design.get("local_retrospective_only") is not True or
+                        design.get("independent_validation") is not False or
+                        design.get("trade_authorized") is not False):continue
+            else:continue
             delta,stress=v.get("mean_delta_vs_fixed"),v.get("mean_net_2x")
             if not all(type(x) in (float,int) and isfinite(x) for x in (delta,stress)):continue
             category="POSITIVE_DESCRIPTIVE" if delta>0 and stress>0 else "NEGATIVE_DESCRIPTIVE" if delta<0 else None
-            if category:rows.append((n,group,parent,category))
+            if category:rows.append((n,group,parent,category,source_scale,name))
     # At most one parent per sign and per source. No ranking by holdout PnL.
     hints=[]
     for category in ("POSITIVE_DESCRIPTIVE","NEGATIVE_DESCRIPTIVE"):
-        selected=sorted((r for r in rows if r[3]==category),key=lambda r:(-r[0],r[1],r[2]))
+        selected=sorted((r for r in rows if r[3]==category),key=lambda r:(-r[0],r[4]==1.,r[1],r[2],r[4]))
         if selected:
-            n,group,parent,_=selected[0]
+            n,group,parent,_,source_scale,name=selected[0]
             hints.append({**proof,"cohort":group,"parent":parent,"source_paths":n,
-                          "source_class":category,"source_independent_validation":False})
+                          "source_class":category,"source_scale":source_scale,"source_policy":name,"source_independent_validation":False})
     return hints
 
 def peer_fetch(source, branch, path, now, reader=peer_read):
@@ -215,7 +228,12 @@ def peer_designs(hints):
     for hint in hints:
         parent=hint["parent"]
         if parent not in ADAPTIVE:continue
-        for tag,scale in PEER_SCALES:
+        center=hint.get("source_scale",1.)
+        if type(center) not in (float,int) or center not in PEER_SCALE_TAGS:continue
+        lower=[x for x in PEER_SCALES if x[1]<center and x[1]!=1.]
+        upper=[x for x in PEER_SCALES if x[1]>center and x[1]!=1.]
+        # Finite neighbourhood; do not generate a new identity for every snapshot.
+        for tag,scale in lower[-1:]+upper[:1]:
             key=f"peer_{parent}_{tag}"
             out.setdefault(key,{"parent":parent,"scale":scale,"hints":[]})["hints"].append(hint)
     return out
@@ -247,8 +265,8 @@ def compare_peer(triggers, fills, cost, *, plan=None):
     n=len(triggers);base=fills[-1]-cost;scales=list(adaptive_scales(triggers))
     for name,p in plan.items():
         parent=p["parent"];scale=p["scale"]
-        if parent not in ADAPTIVE or scale not in (.75,1.25):raise ValueError("peer variant not allowlisted")
-        tag="075" if scale==.75 else "125"
+        if parent not in ADAPTIVE or type(scale) not in (float,int) or scale not in PEER_SCALE_TAGS or scale==1.:raise ValueError("peer variant not allowlisted")
+        tag=PEER_SCALE_TAGS[scale]
         if name!=f"peer_{parent}_{tag}":raise ValueError("peer identity")
         kind,up,down,_=ADAPTIVE[parent];at=n;peak=0.
         for i,v in enumerate(triggers):
