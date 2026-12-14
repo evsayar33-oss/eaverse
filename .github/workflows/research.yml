@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     # Rebuild the panel immediately after a publisher repair, under the normal state lock.
-    paths: [".github/bootstrap-research", "eaverse/storage_codec.py", "eaverse/checkpoint.py", "eaverse/panel.py", "eaverse/panel_codec.py", "eaverse/checkpoint_generation.py", ".github/workflows/research.yml"]
+    paths: [".github/bootstrap-research", "eaverse/storage_codec.py", "eaverse/checkpoint.py", "eaverse/panel.py", "eaverse/panel_codec.py", "eaverse/checkpoint_generation.py", "eaverse/conditional_paper.py", "eaverse/positive_forward.py", ".github/workflows/research.yml"]
   schedule:
     - cron: '43 * * * *'
   workflow_dispatch:

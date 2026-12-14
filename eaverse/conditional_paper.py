@@ -32,6 +32,10 @@ PRE_HANDOFF_ADAPTER_HASH = "2f5f66d41ccc3c0b7139815dfb8f07bb6d03ec4c98a44a0f51c1
 PRE_ROLE_ADAPTER_HASH = "f34abc42686c4ba9b465d1b4279df1e34eb0e77e17d10e82535edabde8ce320d"
 PRE_FORWARD_RESEARCH_ADAPTER_HASH = "09116d310cafadc4b121e82be6e575a5256b5ed1efa9cb0dc9b10eb83e3fca6b"
 PRE_JOINT_CATALOG_ADAPTER_HASH = "602361c89a8afc6bc262eb8cde6b84b6f483e996d55184dd354bcf94c01050fa"
+# PR 108 modified only Foundry adaptive_plan/run_asset (candidate generation).
+# Pin both exact pre/post generation-only fingerprints, never a generic bypass.
+PRE_ADAPTIVE_DISCOVERY_ADAPTER_HASH = "01daa99f31cf0d9dd36eea65ff8778e280a52e304802c020fd3f99dd5b276762"
+PRE_COMPAT_FIX_ADAPTER_HASH = "1df655a9e47e7f9182c8f73e78898da32fed55f690caf7200ad4e401a2111749"
 PRE_EXACT_CATALOG_ADAPTER_HASH = "2e24d6afedd89ecd53259eb7484a4464edbd202f285b9daca0a34ecf035c56ea"
 PRE_MULTIFRAME_ADAPTER_HASH = "a429d73cb9eb66667169cffc8fe2062a4fe664b3f9090de4bec2290d5e49a747"
 PRE_MECHANISM_ADAPTER_HASH = "c2096cfc832d62f2da0b2f0f45461987fdc5e0b6583b23bcf51bf5a8e0e0a821"
@@ -595,16 +599,36 @@ def evaluate(row,bars,market,dates,cutoffs):
     return spec,current,q,names
 
 
-@lru_cache(maxsize=1)
-def adapter_hash():
-    # A different signal/price/execution implementation cannot extend a frozen experiment.
+def _adapter_digest(*, prior_advance=None, prior_foundry=None):
     h=hashlib.sha256()
     for module in (coverage,foundry,combo,indicator,indicator_bank,research,surface,data,events,recovery_risk,roles,mechanisms):
-        h.update(Path(module.__file__).read_bytes())
+        h.update(prior_foundry if module is foundry and prior_foundry is not None else Path(module.__file__).read_bytes())
     for fn in (prepare,fold,coverage_reference,forward_window,complete_event_hash,advance):
-        h.update(inspect.getsource(fn).encode())
+        h.update((prior_advance if fn is advance and prior_advance is not None else inspect.getsource(fn)).encode())
     h.update(canonical({"version":VERSION,"forward_bars":FORWARD_BARS,"risk":recovery_risk.VERSION,"max_recovery_days":recovery_risk.MAX_RECOVERY_DAYS,"entries":MIN_ENTRIES}).encode())
     return h.hexdigest()
+
+
+@lru_cache(maxsize=1)
+def adapter_hash():
+    # Frozen execution hashes are never rewritten to conceal a code change.
+    return _adapter_digest()
+
+
+def _pre_compat_advance_source():
+    source=inspect.getsource(advance)
+    line="    allowed=allowed+discovery_only_predecessors()\n"
+    if source.count(line)!=1:raise ValueError("unexpected compatibility source")
+    return source.replace(line,"",1)
+
+
+@lru_cache(maxsize=1)
+def discovery_only_predecessors():
+    # Fail closed if ANY of the hashed modules/functions changes again.
+    # CI verifies old Foundry AST parity except the two discovery functions.
+    if _adapter_digest(prior_advance=_pre_compat_advance_source())!=PRE_COMPAT_FIX_ADAPTER_HASH:
+        return ()
+    return (PRE_ADAPTIVE_DISCOVERY_ADAPTER_HASH,PRE_COMPAT_FIX_ADAPTER_HASH)
 
 
 def forward_window(current,frame,registered):
@@ -665,6 +689,7 @@ def advance(db,row,bars,market,dates,cutoffs,now):
     else:
         allowed=allowed+(PRE_EXACT_CATALOG_ADAPTER_HASH,)
     allowed=allowed+(PRE_JOINT_CATALOG_ADAPTER_HASH,)
+    allowed=allowed+discovery_only_predecessors()
     if state["adapter_sha256"] not in allowed or state["source"]!=market.source or state["cost_bps"]!=market.cost_bps:
         raise ValueError("frozen native executor/source/cost changed")
     base=bars.loc[state["data_start"]:]
