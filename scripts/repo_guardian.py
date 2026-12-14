@@ -2,7 +2,8 @@
 """Bounded capacity audit and verified artifact preservation; stdlib + gh only.
 
 Never removes Git history, research data, caches or unarchived artifacts.
-Only disabled_inactivity workflows may be re-enabled. No trading commands.
+Only redundant, near-expiry Eaverse raw recovery copies with verified immutable
+Release replicas can be retired under measured pressure. No trading commands.
 """
 import argparse
 import base64
@@ -503,8 +504,83 @@ def preserve_artifact(repo, artifact, head):
             }
         (root / receipt_name).write_text(json.dumps(receipt, indent=2) + "\n")
         gh("release", "upload", tag, str(root / receipt_name), "--repo", repo)
-        # Original is intentionally retained until GitHub's existing expiry.
+        # Original stays until expiry unless the separate verified-duplicate gate passes.
         return receipt
+
+
+def retire_redundant_recovery_artifacts(repo, active, archived, now, head, *, budget, errors):
+    """Retire only redundant temporary raw checkpoints under actual pressure.
+
+    Never remove a Release asset, active run artifact, unarchived original or
+    ordinary research report. The permanent exact ZIP and receipt remain.
+    """
+    if repo.split("/")[-1] != "eaverse":
+        return []
+    total=sum(x["size_in_bytes"] for x in active)
+    archived_ids={x["id"]:x["tag"] for x in archived}
+    retired=[]
+    for item in sorted(active,key=lambda x:x["size_in_bytes"],reverse=True):
+        if total<=budget or len(retired)>=3:
+            break
+        aid=item["id"]
+        run=item.get("workflow_run") or {}
+        if (aid not in archived_ids or item["size_in_bytes"]<128*MIB
+                or not re.fullmatch(r"checkpoint-recovery-[0-9]+",item.get("name",""))
+                or not item.get("digest") or not re.fullmatch(r"sha256:[0-9a-f]{64}",item["digest"])
+                or not run.get("id")):
+            continue
+        try:
+            if not now<utc(item["expires_at"])<=now+timedelta(days=2) or utc(item["created_at"])>now-timedelta(hours=6):
+                continue
+            endpoint=f"repos/{repo}/actions/artifacts/{aid}"
+            fresh=api(endpoint)
+            if (fresh.get("expired") is not False or any(fresh.get(k)!=item.get(k) for k in ("id","name","size_in_bytes","digest","expires_at","created_at"))
+                    or (fresh.get("workflow_run") or {}).get("id")!=run["id"]):
+                raise ValueError("temporary copy identity changed")
+            if api(f"repos/{repo}/actions/runs/{run['id']}").get("status")!="completed":
+                continue
+            tag=archived_ids[aid]
+            if tag!=f"evidence-archive-{aid//500}":
+                raise ValueError("unexpected archive tag")
+            release=api(f"repos/{repo}/releases/tags/{tag}")
+            assets=paged(f"repos/{repo}/releases/{release['id']}/assets")
+            names={x["name"]:x for x in assets}
+            original=names.get(f"artifact-{aid}.zip",{})
+            proof=names.get(f"artifact-{aid}.json",{})
+            # Require remote digests, not only a remembered receipt.
+            if (original.get("state")!="uploaded" or original.get("digest")!=item["digest"]
+                    or original.get("size")!=item["size_in_bytes"] or proof.get("state")!="uploaded"
+                    or not re.fullmatch(r"sha256:[0-9a-f]{64}",str(proof.get("digest","")))):
+                raise ValueError("immutable archive replica not proven")
+            with tempfile.TemporaryDirectory() as td:
+                root=Path(td)
+                release_download(repo,tag,f"artifact-{aid}.json",root)
+                path=root/f"artifact-{aid}.json"
+                if path.stat().st_size!=proof.get("size") or "sha256:"+sha256(path)!=proof["digest"]:
+                    raise ValueError("archive receipt digest mismatch")
+                receipt=json.loads(path.read_text())
+                if (receipt.get("round_trip_verified") is not True or receipt.get("repository")!=repo
+                        or receipt.get("release_tag")!=tag or receipt.get("bytes")!=item["size_in_bytes"]
+                        or "sha256:"+str(receipt.get("sha256"))!=item["digest"]
+                        or receipt.get("artifact",{}).get("id")!=aid):
+                    raise ValueError("archive receipt does not prove exact copy")
+            # One mutation only; never retry an ambiguous DELETE. Confirm absence.
+            try:
+                api(endpoint,"DELETE")
+            except (subprocess.CalledProcessError,subprocess.TimeoutExpired) as exc:
+                if not transient_transport(exc):raise
+            try:
+                api(endpoint)
+            except subprocess.CalledProcessError as exc:
+                if "404" not in str(exc.stderr or ""):raise
+            else:
+                raise RuntimeError("retirement not confirmed")
+            retired.append({"id":aid,"tag":tag,"bytes":item["size_in_bytes"],
+                            "sha256":receipt["sha256"],"status":"VERIFIED_REDUNDANT_TEMPORARY_COPY_RETIRED"})
+            total-=item["size_in_bytes"]
+        except Exception as exc:
+            errors.append(f"redundant recovery artifact {aid}: {type(exc).__name__}; retirement not verified")
+    return retired
 
 
 def read_status(repo):
@@ -1069,6 +1145,13 @@ def audit(repo, apply=False, archive=True):
                         completed += 1
                         if utc(artifact['expires_at']) <= now + timedelta(days=7):
                             completed_due += 1
+                if apply and archive and metrics["artifact_bytes"]>400*MIB:
+                    retired=retire_redundant_recovery_artifacts(repo,active,report["archives"],now,head["sha"],
+                                                                  budget=400*MIB,errors=errors)
+                    report["retired_redundant_artifacts"]=retired
+                    if retired:
+                        metrics["artifact_bytes"]-=sum(x["bytes"] for x in retired)
+                        metrics["artifact_count"]-=len(retired)
                 plan.update(applied=bool(apply and archive), completed=completed,
                             early_archived=completed-completed_due, pending_selected=len(candidates)-completed)
                 report["archive_candidates"] = plan['baseline_count']

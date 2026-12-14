@@ -773,5 +773,57 @@ class PreventiveCapacityTests(unittest.TestCase):
         result=guardian.preventive_capacity_plan({"forecasts":{"repository_bytes":{"basis":"INSUFFICIENT_HISTORY"}}})
         self.assertFalse(result["items"])
 
+class VerifiedDuplicateRetirementTests(unittest.TestCase):
+    def test_exact_replica_allows_one_verified_retirement_only(self):
+        import hashlib
+        from unittest.mock import Mock
+        now=datetime(2026,12,14,12,tzinfo=timezone.utc)
+        repo="owner/eaverse";aid=1001;tag="evidence-archive-2"
+        digest="a"*64;size=450*guardian.MIB
+        artifact={"id":aid,"name":"checkpoint-recovery-12","size_in_bytes":size,"digest":"sha256:"+digest,
+                  "expired":False,"created_at":(now-timedelta(days=1)).isoformat(),
+                  "expires_at":(now+timedelta(days=1)).isoformat(),"workflow_run":{"id":12}}
+        row={"repository":repo,"artifact":{"id":aid},"release_tag":tag,"round_trip_verified":True,
+             "bytes":size,"sha256":digest}
+        raw=json.dumps(row).encode();receipt_digest=hashlib.sha256(raw).hexdigest()
+        assets=[{"name":f"artifact-{aid}.zip","state":"uploaded","size":size,"digest":"sha256:"+digest},
+                {"name":f"artifact-{aid}.json","state":"uploaded","size":len(raw),"digest":"sha256:"+receipt_digest}]
+        removed=False
+        mutations=[]
+        def api(path,method="GET"):
+            nonlocal removed
+            if method=="DELETE":
+                mutations.append(path);removed=True;return {}
+            if path.endswith(f"/actions/artifacts/{aid}"):
+                if removed:raise subprocess.CalledProcessError(1,"gh",stderr="HTTP 404")
+                return artifact
+            if path.endswith("/actions/runs/12"):return {"status":"completed"}
+            if path.endswith("/releases/tags/"+tag):return {"id":2}
+            raise AssertionError(path)
+        def download(repo,tag,name,root):
+            (root/name).write_bytes(raw)
+        errors=[]
+        with patch.object(guardian,"api",side_effect=api),patch.object(guardian,"paged",return_value=assets),patch.object(guardian,"release_download",side_effect=download):
+            assets[0]["digest"]="sha256:"+"b"*64
+            self.assertEqual(guardian.retire_redundant_recovery_artifacts(repo,[artifact],[{"id":aid,"tag":tag}],now,"head",budget=400*guardian.MIB,errors=errors),[])
+            self.assertFalse(mutations)
+            assets[0]["digest"]=artifact["digest"]
+            errors.clear()
+            result=guardian.retire_redundant_recovery_artifacts(repo,[artifact],[{"id":aid,"tag":tag}],now,"head",budget=400*guardian.MIB,errors=errors)
+            self.assertEqual(result[0]["sha256"],digest)
+            self.assertEqual(result[0]["bytes"],size)
+            self.assertEqual(len(mutations),1)
+            self.assertFalse(errors)
+
+    def test_never_retire_unarchived_or_other_workflow_artifacts(self):
+        now=datetime(2026,12,14,tzinfo=timezone.utc)
+        row={"id":1,"name":"research-report","size_in_bytes":450*guardian.MIB,
+             "digest":"sha256:"+"a"*64,"workflow_run":{"id":12}}
+        with patch.object(guardian,"api") as api:
+            self.assertEqual(guardian.retire_redundant_recovery_artifacts("owner/eaverse",[row],[{"id":1,"tag":"evidence-archive-0"}],now,"head",budget=400*guardian.MIB,errors=[]),[])
+            self.assertEqual(guardian.retire_redundant_recovery_artifacts("owner/eaverse",[{**row,"name":"checkpoint-recovery-12"}],[],now,"head",budget=400*guardian.MIB,errors=[]),[])
+            api.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()
