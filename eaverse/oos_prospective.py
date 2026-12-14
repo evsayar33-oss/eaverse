@@ -8,6 +8,10 @@ and immutable raw source evidence. No PAPER/LIVE action exists in this module.
 from __future__ import annotations
 
 import math
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+from datetime import timezone
 from collections import Counter
 from datetime import timedelta
 from statistics import mean
@@ -101,6 +105,46 @@ def _fold(cases, spec, *, root, familywise_trials, registration, prospective=Fal
     }
 
 
+def record_fold_access(root, bundle, fold):
+    """Persist access BEFORE reading outcomes. Local archive scope only.
+
+    Overlap is conservatively checked by stable market/asset identity and UTC
+    window, even if a revised dataset or different hypothesis is supplied.
+    This is not external timestamp attestation or a cross-repository registry.
+    """
+    scope = integrity.digest([bundle["market"], bundle["asset_identity"]])
+    study = bundle["study"]["study_contract_sha256"]
+    start, stop = (integrity.stamp(fold[k]).astimezone(timezone.utc).isoformat(timespec="microseconds")
+                   for k in ("start_utc", "end_utc"))
+    name = fold["name"]
+    path = Path(root) / "research_fold_access_v1.sqlite"
+    with closing(sqlite3.connect(path, timeout=15)) as db:
+        with db:
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("""CREATE TABLE IF NOT EXISTS accessed (
+                scope TEXT NOT NULL, study TEXT NOT NULL, fold TEXT NOT NULL,
+                start TEXT NOT NULL, stop TEXT NOT NULL,
+                PRIMARY KEY (scope, study, fold))""")
+            db.execute("BEGIN IMMEDIATE")
+            prior = db.execute(
+                "SELECT COUNT(*) FROM accessed WHERE scope=? AND start<=? AND stop>=?",
+                (scope, stop, start)).fetchone()[0]
+            existing = db.execute(
+                "SELECT start,stop FROM accessed WHERE scope=? AND study=? AND fold=?",
+                (scope, study, name)).fetchone()
+            if existing is not None and existing != (start, stop):
+                raise ValueError("FOLD_ACCESS_IDENTITY_CONFLICT")
+            if existing is None:
+                db.execute("INSERT INTO accessed VALUES (?,?,?,?,?)",
+                           (scope, study, name, start, stop))
+    return {"scope": "LOCAL_ARCHIVE_MARKET_ASSET_WINDOW",
+            "previous_overlapping_accesses": prior,
+            "first_recorded_access": prior == 0,
+            "same_study_replay": existing is not None,
+            "external_registration_time_attested": False,
+            "independent_evidence_proven": False}
+
+
 def evaluate(design, bundle, samples, *, root):
     proof = integrity.preflight(design, bundle, root=root)
     base = {
@@ -118,20 +162,26 @@ def evaluate(design, bundle, samples, *, root):
     familywise = protocol["familywise_trials"]
     folds = study["folds"]
     prior_events = set()
+    base["fold_access"] = {}
     try:
+        base["fold_access"]["discovery"] = record_fold_access(root, bundle, folds[0])
         discovery = _fold(samples.get("discovery", []), folds[0], root=root,
                           familywise_trials=familywise, registration=registration,
                           prior_events=prior_events)
         base["discovery"] = discovery
         if not discovery["status"].startswith("PASS"):
             return {**base, "status": "DISCOVERY_REJECTED_HOLDOUT_STAYS_SEALED"}
+        base["fold_access"]["validation"] = record_fold_access(root, bundle, folds[1])
         validation = _fold(samples.get("validation", []), folds[1], root=root,
                            familywise_trials=familywise, registration=registration,
                           prior_events=prior_events)
         base["validation"] = validation
         if not validation["status"].startswith("PASS"):
             return {**base, "status": "VALIDATION_REJECTED_HOLDOUT_STAYS_SEALED"}
-        # The holdout is opened once, only after preregistered two-fold pass.
+        # Persist the access before opening even a malformed or partial sample.
+        access = record_fold_access(root, bundle, folds[2])
+        base["fold_access"]["holdout"] = access
+        base["holdout_reused"] = not access["first_recorded_access"]
         base["holdout_opened"] = True
         held = _fold(samples.get("untouched_holdout", []), folds[2], root=root,
                      familywise_trials=familywise, registration=registration,
@@ -144,6 +194,7 @@ def evaluate(design, bundle, samples, *, root):
             return {**base, "status": "HOLDOUT_PASS_BUT_NO_PROSPECTIVE_EVIDENCE"}
         if forward_spec != study.get("prospective_window"):
             raise ValueError("PROSPECTIVE_WINDOW_NOT_BOUND_TO_STUDY")
+        base["fold_access"]["prospective"] = record_fold_access(root, bundle, {**forward_spec, "name": "prospective"})
         prospective = _fold(samples.get("prospective", []), forward_spec, root=root,
                             familywise_trials=familywise,
                             registration=registration, prospective=True,
@@ -153,7 +204,9 @@ def evaluate(design, bundle, samples, *, root):
             return {**base, "status": "PROSPECTIVE_REJECTED"}
         return {
             **base,
-            "status": "ALL_RESEARCH_FOLDS_PASS_MANUAL_INDEPENDENT_AUDIT_REQUIRED",
+            "status": ("REUSED_HOLDOUT_DIAGNOSTIC_ONLY" if base["holdout_reused"]
+                       or not base["fold_access"]["prospective"]["first_recorded_access"]
+                       else "ALL_RESEARCH_FOLDS_PASS_MANUAL_INDEPENDENT_AUDIT_REQUIRED"),
             # Crucial: a case list may contain fabricated numbers; the
             # independent audit needs to verify archived fills, funding,
             # venue mechanics, event collection and evidence rights.
@@ -162,6 +215,6 @@ def evaluate(design, bundle, samples, *, root):
             "live_allowed": False,
             "manual_source_and_execution_audit_required": True,
         }
-    except (KeyError, ValueError, TypeError, OSError) as exc:
+    except (KeyError, ValueError, TypeError, OSError, sqlite3.Error) as exc:
         return {**base, "status": "EVALUATION_FAIL_CLOSED",
                 "reason": str(exc)[:100]}

@@ -363,6 +363,37 @@ class IntegrityTests(unittest.TestCase):
         self.assertEqual(result["reason"], "PROSPECTIVE_WINDOW_NOT_BOUND_TO_STUDY", result)
         self.assertFalse(result["paper_eligible"])
 
+    def test_consumed_holdout_cannot_be_relabelled_untouched(self):
+        folds = {"discovery": self.event_cases("discovery", 2020),
+                 "validation": self.event_cases("validation", 2021),
+                 "untouched_holdout": self.event_cases("holdout", 2022),
+                 "prospective": self.event_cases("forward", 2024),
+                 "prospective_window": self.bundle["study"]["prospective_window"]}
+        first = forward.evaluate(self.design, self.bundle, folds, root=self.root)
+        self.assertFalse(first["holdout_reused"], first)
+        other = copy.deepcopy(self.bundle)
+        other["study"]["familywise_trials"] += 1
+        other["study"]["study_contract_sha256"] = gate.study_contract_digest(other["study"])
+        second = forward.evaluate(self.design, other, folds, root=self.root)
+        self.assertTrue(second["holdout_reused"], second)
+        self.assertEqual(second["status"], "REUSED_HOLDOUT_DIAGNOSTIC_ONLY")
+        self.assertFalse(second["paper_eligible"])
+        self.assertFalse(second["fold_access"]["holdout"]["external_registration_time_attested"])
+        self.assertGreater(second["fold_access"]["holdout"]["previous_overlapping_accesses"], 0)
+
+    def test_failed_open_still_consumes_holdout(self):
+        folds = {"discovery": self.event_cases("discovery", 2020),
+                 "validation": self.event_cases("validation", 2021),
+                 "untouched_holdout": [{"invalid": True}] * 20}
+        first = forward.evaluate(self.design, self.bundle, folds, root=self.root)
+        self.assertTrue(first["holdout_opened"])
+        self.assertEqual(first["status"], "EVALUATION_FAIL_CLOSED")
+        folds["untouched_holdout"] = self.event_cases("holdout", 2022)
+        second = forward.evaluate(self.design, self.bundle, folds, root=self.root)
+        self.assertTrue(second["holdout_reused"])
+        self.assertTrue(second["fold_access"]["holdout"]["same_study_replay"])
+        self.assertFalse(second["paper_eligible"])
+
     def test_audit_queue_with_no_evidence_is_fully_blocked(self):
         audit = integrity_audit.audit()
         self.assertEqual(audit["hypothesis_count"], 148)
