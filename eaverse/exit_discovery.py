@@ -5,7 +5,7 @@ import json
 import time
 import numpy as np
 from . import mechanism_research as mech, data, storage_codec
-from .exit_policy_research import compare,add,report
+from .exit_policy_research import compare_peer,add,report
 
 VERSION="matched-mechanism-exit-v1"
 
@@ -29,7 +29,7 @@ def evaluate(bars,spec,cost_bps):
             side=t[i]
             last=end
             key=f"{h}/"+("LONG" if side==1 else "SHORT")+"/"+("early" if end<split else "late_seen")
-            add(book,key,compare(side*(cl/op[0]-1),side*(op/op[0]-1),2*cost_bps/10000))
+            add(book,key,compare_peer(side*(cl/op[0]-1),side*(op/op[0]-1),2*cost_bps/10000))
     return {"groups":report(book),"missing":missing,"reference_only":True,"untouched_oos":False}
 
 def run(db,panel,markets,now,seconds=12,max_assets=12):
