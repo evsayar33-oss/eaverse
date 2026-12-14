@@ -58,7 +58,7 @@ class IntegrityTests(unittest.TestCase):
         history_sha = self.archive("price_history.bin", b"RESEARCH_PRICE_EVIDENCE")
         protocol = {"hypothesis_id": self.design["id"], "after_cost": True,
                     "holdout_preregistered": True}
-        return {
+        bundle = {
             "design_id": self.design["id"], "market": "CRYPTO", "asset": "BTCUSDT",
             "asset_identity": "CRYPTO:BTC", "decision_at_utc": utc("2023-12-10"),
             "history": {"start_utc": utc("2019-01-01"),
@@ -105,6 +105,8 @@ class IntegrityTests(unittest.TestCase):
                 "venue_native_costs_verified": True,
                 "matched_controls_verified": True,
                 "holdout_is_sealed": True,
+                "prospective_window": {"start_utc": utc("2024-01-01"),
+                                       "end_utc": utc("2024-12-31")},
                 "folds": [
                     {"name": "discovery", "start_utc": utc("2020-01-01"),
                      "end_utc": utc("2021-01-01")},
@@ -115,6 +117,9 @@ class IntegrityTests(unittest.TestCase):
                 ],
             }
         }
+
+        bundle["study"]["study_contract_sha256"] = gate.study_contract_digest(bundle["study"])
+        return bundle
 
     def check_blocked(self, b, expected):
         result = gate.preflight(self.design, b, root=self.root)
@@ -326,6 +331,36 @@ class IntegrityTests(unittest.TestCase):
         result = forward.evaluate(self.design, self.bundle, folds, root=self.root)
         self.assertEqual(result["status"], "EVALUATION_FAIL_CLOSED", result)
         self.assertEqual(result["reason"], "BACKDATED_PROSPECTIVE_FIRST_SEEN")
+        self.assertFalse(result["paper_eligible"])
+
+    def test_full_contract_binds_multiplicity_and_dates(self):
+        for field, value in (("familywise_trials", 1), ("embargo_days", 1)):
+            b = copy.deepcopy(self.bundle)
+            b["study"][field] = value
+            self.check_blocked(b, "STUDY_CONTRACT_DIGEST_MISMATCH")
+        b = copy.deepcopy(self.bundle)
+        b["study"]["prospective_window"]["start_utc"] = utc("2023-10-01")
+        b["study"]["study_contract_sha256"] = gate.study_contract_digest(b["study"])
+        self.check_blocked(b, "PROSPECTIVE_WINDOW_OVERLAPS_OR_PRECEDES_REGISTRATION")
+
+    def test_repeated_economic_event_between_folds_fails_before_holdout(self):
+        folds = {"discovery": self.event_cases("discovery", 2020),
+                 "validation": self.event_cases("validation", 2021),
+                 "untouched_holdout": [{"would_leak_holdout": True}]}
+        folds["validation"][0]["economic_event_id"] = folds["discovery"][0]["economic_event_id"]
+        result = forward.evaluate(self.design, self.bundle, folds, root=self.root)
+        self.assertEqual(result["status"], "EVALUATION_FAIL_CLOSED", result)
+        self.assertEqual(result["reason"], "ECONOMIC_EVENT_REUSED_ACROSS_FOLDS")
+        self.assertFalse(result["holdout_opened"])
+
+    def test_cannot_select_new_prospective_window_after_history(self):
+        folds = {"discovery": self.event_cases("discovery", 2020),
+                 "validation": self.event_cases("validation", 2021),
+                 "untouched_holdout": self.event_cases("holdout", 2022),
+                 "prospective_window": {"start_utc": utc("2024-02-01"),
+                                        "end_utc": utc("2024-12-31")}}
+        result = forward.evaluate(self.design, self.bundle, folds, root=self.root)
+        self.assertEqual(result["reason"], "PROSPECTIVE_WINDOW_NOT_BOUND_TO_STUDY", result)
         self.assertFalse(result["paper_eligible"])
 
     def test_audit_queue_with_no_evidence_is_fully_blocked(self):
