@@ -9,12 +9,12 @@ def verify_sqlite(path):
         if db.execute("PRAGMA quick_check").fetchone()[0]!="ok":
             raise ValueError("recovery database integrity")
 
-def pack(source,folder):
+def pack(source,folder,*,exact=False):
     source=Path(source);folder=Path(folder)
     if folder.exists():raise FileExistsError(folder)
     verify_sqlite(source)
     raw_sha=checkpoint.file_digest(source)
-    count,estimated=storage_codec.expansion_estimate(source)
+    count,estimated=(0,0) if exact else storage_codec.expansion_estimate(source)
     cap=checkpoint.disk_capacity(source)
     with tempfile.TemporaryDirectory(dir=source.parent) as tmp:
         tmp=Path(tmp);copy=tmp/"canonical.sqlite";src=source;proof=None
@@ -80,6 +80,7 @@ def restore(folder,target):
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("action",choices=("pack","restore"))
     p.add_argument("--db",type=Path,required=True);p.add_argument("--folder",type=Path,required=True)
+    p.add_argument("--exact",action="store_true",help="skip canonical expansion; verify exact SQLite bytes")
     a=p.parse_args()
-    if a.action=="pack":pack(a.db,a.folder)
+    if a.action=="pack":pack(a.db,a.folder,exact=a.exact)
     else:restore(a.folder,a.db)

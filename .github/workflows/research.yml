@@ -136,8 +136,22 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 2
-      - name: Preserve original checkpoint when compact recovery cannot be verified
+      - name: Retry recovery with byte-exact zstd and no canonical expansion
+        id: recovery_exact
         if: always() && steps.recovery_pack.outcome == 'failure'
+        continue-on-error: true
+        run: timeout 360s python -m eaverse.recovery_bundle pack --exact --db runtime/research.sqlite --folder runtime/recovery-exact
+      - name: Preserve byte-exact compressed checkpoint recovery
+        if: always() && steps.recovery_exact.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkpoint-recovery-exact-${{ github.run_id }}
+          path: runtime/recovery-exact/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+      - name: Preserve original checkpoint when both compressed paths fail
+        if: always() && steps.recovery_pack.outcome == 'failure' && steps.recovery_exact.outcome != 'success'
         uses: actions/upload-artifact@v4
         with:
           name: checkpoint-recovery-${{ github.run_id }}
