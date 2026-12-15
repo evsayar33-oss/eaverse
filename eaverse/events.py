@@ -52,9 +52,12 @@ def parse_dates(raw, pattern, fmt, today):
     return sorted(result)
 
 
-def refresh(db, today):
+def refresh(db, today, *, recovery_window=False):
     rows = {row["family"]: row for row in db.execute("SELECT * FROM event_catalog")}
     event_dates, coverage = {}, {}
+    day = today.isoformat()
+    checked = day + ('/recovery' if recovery_window else '')
+    frozen = json.loads((REFERENCE / 'us-macro-dates.json').read_text())
 
     def download(family):
         sources = [ARCHIVES[family]] if family in ARCHIVES else []
@@ -72,23 +75,38 @@ def refresh(db, today):
                 failure = type(exc).__name__
         return None, failure
 
-    pending = [family for family in sorted(FAMILIES)
-               if family not in rows or rows[family]["checked"] != today.isoformat()]
+    def should_download(row):
+        if row is None:
+            return True
+        if row["asof"] == day or row["checked"] == checked:
+            return False
+        # A failed first check must not suppress all subsequent hourly runs.
+        # Allow one later retry, without repeating a successful or PM check.
+        if row["checked"] == day:
+            return recovery_window and bool(row["error"])
+        return row["checked"] != day + "/recovery"
+
+    pending = [family for family in sorted(FAMILIES) if should_download(rows.get(family))]
     with ThreadPoolExecutor(max_workers=4) as workers:
         for family, (days, error) in zip(pending, workers.map(download, pending)):
             if days:
                 db.execute("INSERT OR REPLACE INTO event_catalog VALUES (?,?,?,?,?)",
-                           (family, today.isoformat(), today.isoformat(), json.dumps(days), None))
+                           (family, day, checked, json.dumps(days), None))
             elif family in rows:
                 db.execute("UPDATE event_catalog SET checked=?, error=? WHERE family=?",
-                           (today.isoformat(), error, family))
+                           (checked, error, family))
+            else:
+                # A cold-start failure also consumes its slot; keep bundled
+                # as-of evidence instead of treating the failure as freshness.
+                db.execute("INSERT INTO event_catalog VALUES (?,?,?,?,?)",
+                           (family, frozen["asof"], checked,
+                            json.dumps(frozen["families"][family]), error))
 
     for row in db.execute("SELECT * FROM event_catalog"):
         dates = json.loads(row["dates"])
         event_dates[row["family"]] = dates
         coverage[row["family"]] = {"dates": len(dates), "fetched": row["asof"],
                                    "usable": True, "error": row["error"]}
-    frozen = json.loads((REFERENCE / "us-macro-dates.json").read_text())
     for family in sorted(FAMILIES):
         if family not in coverage:
             event_dates[family] = frozen["families"][family]
