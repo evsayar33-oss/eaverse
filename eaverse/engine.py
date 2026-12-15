@@ -533,7 +533,8 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
         if os.getenv("GITHUB_ACTIONS") == "true":
             from . import ideas
             ideas.refresh(db)
-        event_dates, event_coverage = events.refresh(db, now.date()) if event_budget else ({}, {})
+        from . import calendar_refresh
+        event_dates, event_coverage = calendar_refresh.refresh(db, now.date(), recovery_window=now.hour >= 12) if event_budget else ({}, {})
         calendar_cutoffs = {}
         if event_budget:
             db.execute("INSERT OR IGNORE INTO event_calendar_versions VALUES (?,?)",
