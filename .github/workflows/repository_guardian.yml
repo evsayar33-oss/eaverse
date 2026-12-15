@@ -6,8 +6,8 @@ on:
   push:
     branches: [main, 'fix/guardian-*', 'fix/frozen-forward-discovery-compat-20261214']
     paths: ['scripts/repo_guardian.py', 'scripts/resource_probe.py', 'scripts/test_repo_guardian.py', 'scripts/critical_incidents.py', 'scripts/test_critical_incidents.py', '.github/workflows/critical_incidents.yml', '.github/workflows/repository_guardian.yml']
+  # Required checks must report on every PR, even unrelated changes.
   pull_request:
-    paths: ['scripts/repo_guardian.py', 'scripts/resource_probe.py', 'scripts/test_repo_guardian.py', 'scripts/critical_incidents.py', 'scripts/test_critical_incidents.py', '.github/workflows/critical_incidents.yml', '.github/workflows/repository_guardian.yml']
 permissions:
   contents: read
 concurrency:
@@ -15,6 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   tests:
+    name: Guardian pre-merge gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
