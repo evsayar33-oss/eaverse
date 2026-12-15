@@ -12,7 +12,7 @@ class MacroCalendarRecoveryTest(unittest.TestCase):
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
         self.db.row_factory = sqlite3.Row
-        self.db.execute("CREATE TABLE event_catalog (family PRIMARY KEY, asof, checked, dates, error)")
+        self.db.execute("CREATE TABLE event_catalog (family PRIMARY KEY, checked, asof, dates, error)")
         self.day = date(2026, 12, 15)
         self.prior_days = ["2026-11-25"]
         self.archive = "\n".join(
@@ -22,7 +22,7 @@ class MacroCalendarRecoveryTest(unittest.TestCase):
 
     @patch.object(events, "FAMILIES", {"US_GDP"})
     def test_timeout_preserves_cutoff_and_later_run_recovers(self):
-        self.db.execute("INSERT INTO event_catalog VALUES (?,?,?,?,?)",
+        self.db.execute("INSERT INTO event_catalog (family, asof, checked, dates, error) VALUES (?,?,?,?,?)",
                         ("US_GDP", "2026-12-11", "2026-12-11", json.dumps(self.prior_days), None))
         with patch.object(events, "read_url", side_effect=[TimeoutError(), self.archive]) as read:
             dates, coverage = events.refresh(self.db, self.day)

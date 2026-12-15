@@ -90,7 +90,7 @@ def refresh(db, today, *, recovery_window=False):
     with ThreadPoolExecutor(max_workers=4) as workers:
         for family, (days, error) in zip(pending, workers.map(download, pending)):
             if days:
-                db.execute("INSERT OR REPLACE INTO event_catalog VALUES (?,?,?,?,?)",
+                db.execute("INSERT OR REPLACE INTO event_catalog (family, asof, checked, dates, error) VALUES (?,?,?,?,?)",
                            (family, day, checked, json.dumps(days), None))
             elif family in rows:
                 db.execute("UPDATE event_catalog SET checked=?, error=? WHERE family=?",
@@ -98,7 +98,7 @@ def refresh(db, today, *, recovery_window=False):
             else:
                 # A cold-start failure also consumes its slot; keep bundled
                 # as-of evidence instead of treating the failure as freshness.
-                db.execute("INSERT INTO event_catalog VALUES (?,?,?,?,?)",
+                db.execute("INSERT INTO event_catalog (family, asof, checked, dates, error) VALUES (?,?,?,?,?)",
                            (family, frozen["asof"], checked,
                             json.dumps(frozen["families"][family]), error))
 
