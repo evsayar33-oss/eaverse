@@ -16,7 +16,7 @@ class AutonomousRunTests(unittest.TestCase):
         dates = {"US_CPI": [d.date().isoformat() for d in bars.index[::15]]}
         calendar = {"US_CPI": {"fetched": day}}
         with engine.connect(":memory:") as db, patch.dict(os.environ, {"GITHUB_ACTIONS": "false"}), \
-                patch.object(engine.events, "refresh", return_value=(dates, calendar)), \
+                patch("eaverse.calendar_refresh.refresh", return_value=(dates, calendar)), \
                 patch.object(engine.universe, "refresh", return_value=(["BTC-USD"], {"listing_date": day})), \
                 patch.object(engine, "fetch_bars", return_value=(bars, None)):
             report = engine.run(db, [market.name], 3, event_budget=1, asset_limit=1, focus_slots=16)
