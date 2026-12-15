@@ -3,15 +3,15 @@
     "schema": "ops-critical.v1",
     "repository": "evsayar33-oss/eaverse",
     "incident_id": "dd484293813061932015e182",
-    "state": "OPEN",
+    "state": "RESOLVED",
     "reason": "GUARDIAN_FAILED",
     "component": "repository_guardian",
-    "observed_at_utc": "2026-12-15T01:45:53.815842+00:00",
+    "observed_at_utc": "2026-12-15T08:20:15.653751+00:00",
     "evidence_url": "https://github.com/evsayar33-oss/eaverse/actions/runs/49441015291",
     "repair_attempts": 2
   },
   "delivery": "SENT",
   "message_id": 39,
-  "recorded_at_utc": "2026-12-15T01:45:53.815842+00:00",
+  "recorded_at_utc": "2026-12-15T08:20:15.653751+00:00",
   "chatgpt_fallback": false
 }
