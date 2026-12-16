@@ -35,6 +35,17 @@ class GenerationTests(unittest.TestCase):
                 C.verify_published_checkpoint(selected,local,sha,local,root)
                 download.assert_called_once()
 
+    def test_retention_inventory_is_read_only_and_unknown_is_not_success(self):
+        items=[{"name":"old","size":100},{"name":"new","size":200}]
+        with patch.object(C,"release",return_value={"assets":items}),patch.object(C,"gh") as gh:
+            result=C.report_retention_inventory()
+            self.assertEqual(result["bytes"],300)
+            self.assertEqual(result["assets"],2)
+            self.assertFalse(result["delete_authorized"])
+            gh.assert_not_called()
+        with patch.object(C,"release",return_value={"assets":[{"size":None}]}):
+            self.assertEqual(C.report_retention_inventory()["status"],"UNKNOWN")
+
     def test_select_latest_and_protect_anchors(self):
         def full(i,sha):return {"name":f"state-{i:020}-{sha*64}.sqlite.zst","size":100}
         def delta(i,sha):return {"name":f"state-delta-v2-{i:020}-"+sha*64+"-"+"b"*64+"-"+"c"*64+".zip","size":50}
