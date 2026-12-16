@@ -1,0 +1,58 @@
+name: Macro official archives read-only canary
+on:
+  push:
+    branches: ['fix/macro-official-archive-canary-20261216']
+    paths: ['.github/workflows/macro_archive_canary.yml']
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Fetch fixed official archives once
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import concurrent.futures, json, re, urllib.request, urllib.error
+          urls={
+            "BEA_archive":"https://www.bea.gov/news/archive?created_1=All&field_related_product_target_id=All&title=",
+            "BEA_GDP_release":"https://www.bea.gov/sites/default/files/2026-11/gdp3q26-2nd.pdf",
+            "BEA_PCE_release":"https://www.bea.gov/sites/default/files/2026-11/pi1026.pdf",
+            "BLS_JOLTS_archive":"https://www.bls.gov/bls/news-release/jolts.htm",
+            "BLS_JOLTS_release":"https://www.bls.gov/news.release/archives/jolts_12012026.htm",
+            "ALFRED_JOLTS_baseline":"https://alfred.stlouisfed.org/release?rid=192",
+          }
+          def probe(item):
+              name,url=item
+              try:
+                  req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0 (macro research archive availability check)"})
+                  with urllib.request.urlopen(req,timeout=12) as res:
+                      raw=res.read(1500001)
+                      out=dict(name=name,http=res.status,final_url=res.geturl(),type=res.headers.get_content_type(),bytes=len(raw),overflow=len(raw)>1500000)
+                  html=raw.decode(errors="replace")
+                  if "html" in out["type"]:
+                      plain=re.sub(r"<[^>]*>"," ",html)
+                      plain=re.sub(r"\s+"," ",plain)
+                      out.update(archive_published_label="previously published" in plain.lower(),
+                                 nov25_marker="November 25, 2026" in plain,
+                                 dec1_marker="December 1, 2026" in plain,
+                                 jolts_dates=sorted(set(re.findall(r"jolts_(\d{8})\.htm",html))),
+                                 alfred_dates=sorted(set(re.findall(r'data-release-date="(\d{4}-\d{2}-\d{2})"',html)))[-12:])
+                  elif raw.startswith(b"%PDF") and not out["overflow"]:
+                      import subprocess
+                      try:
+                          s=subprocess.run(["pdftotext","-f","1","-l","1","-","-"],input=raw,capture_output=True,timeout=8,check=True).stdout.decode(errors="replace")
+                          out.update(nov25_marker="November 25, 2026" in s,
+                                     gdp_title="gross domestic product" in s.lower(),
+                                     pce_title="personal income and outlays" in s.lower())
+                      except (OSError,subprocess.SubprocessError) as err:
+                          out["parse_error"]=type(err).__name__
+                  return out
+              except urllib.error.HTTPError as err:
+                  return dict(name=name,http=err.code,error="HTTPError")
+              except (OSError,ValueError) as err:
+                  return dict(name=name,error=type(err).__name__,reason=str(err))
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+              for row in pool.map(probe,urls.items()):
+                  print(json.dumps(row,sort_keys=True))
+          PY
