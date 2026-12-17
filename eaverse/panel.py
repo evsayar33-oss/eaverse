@@ -141,8 +141,17 @@ def publish(db, report_path):
         for attempt in range(4):
             current = next((item for item in items if item["name"] == name), None)
             if current:
+                if current.get("size")!=len(encoded):
+                    raise ValueError("PAPER panel size mismatch")
                 if current.get("digest") and current["digest"] != f"sha256:{digest}":
                     raise ValueError("PAPER panel checksum mismatch")
+                if not current.get("digest"):
+                    readback=Path(tmp)/"readback"
+                    readback.mkdir()
+                    gh("release","download",checkpoint.TAG,"-R",repo,"--pattern",name,"--dir",str(readback))
+                    remote=readback/name
+                    if remote.stat().st_size!=len(encoded) or checkpoint.file_digest(remote)!=digest:
+                        raise ValueError("PAPER panel readback mismatch")
                 break
             if attempt == 3:
                 raise RuntimeError("PAPER panel upload could not be confirmed")
@@ -151,8 +160,8 @@ def publish(db, report_path):
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
                 time.sleep(2 ** attempt)
             items = panel_assets(checkpoint.release())
-    for old in items[3:]:
-        gh("api", "--method", "DELETE", f"repos/{repo}/releases/assets/{old['id']}")
+    # All published panels remain addressable by their original name and hash.
+    checkpoint.report_retention_inventory()
 
 
 def read_url(url):

@@ -518,17 +518,30 @@ def save(path,*,allow_zstd=False,allow_delta=False,allow_multipart=False):
         verify_published_checkpoint(selected,asset_path,sha,path,temp)
         if is_delta:
             print("CHECKPOINT_DELTA_PUBLISHED "+json.dumps({"generation":generation,"name":asset_path.name,"bytes":asset_path.stat().st_size},sort_keys=True),flush=True)
-    # Never rotate away a full checkpoint that an independent delta pilot pins.
-    from .checkpoint_delta_publication import protected_full_hashes
+    # Retention is review-only: old checkpoints and independent pins may be
+    # needed by consumers. Do not delete remote assets without explicit policy.
+    report_retention_inventory()
+
+
+def report_retention_inventory():
+    """Measure all uploaded assets, including checkpoints, panels and pilots.
+
+    A planning signal is not a storage quota or permission to delete. Inventory
+    errors do not invalidate an already verified publication.
+    """
     try:
-        protected = protected_full_hashes(release()["assets"])
+        items=release()["assets"]
+        sizes=[x["size"] for x in items if x.get("state","uploaded")=="uploaded"]
+        if any(type(n) is not int or n<0 for n in sizes):
+            raise ValueError("invalid inventory size")
+        result={"status":"MEASURED","assets":len(sizes),"bytes":sum(sizes),
+                "delete_authorized":False,"retention":"REVIEW_ONLY"}
+        if len(sizes)>=800:
+            result["warning"]="RELEASE_ASSET_COUNT_APPROACHING_LIMIT"
     except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
-        print("::warning::Delta pilot pin inventory unavailable; skipping normal rotation",flush=True)
-        return
-    # Never remove a retained delta's full anchor, or a separately pinned pilot.
-    # This is the existing redundant checkpoint rotation, not research-history deletion.
-    for old in protocol.rotation(newest,protected):
-        gh("api","--method","DELETE",f"repos/{repository()}/releases/assets/{old['id']}")
+        result={"status":"UNKNOWN","delete_authorized":False,"retention":"REVIEW_ONLY"}
+    print("CHECKPOINT_RETENTION "+json.dumps(result,sort_keys=True),flush=True)
+    return result
 
 
 if __name__ == "__main__":

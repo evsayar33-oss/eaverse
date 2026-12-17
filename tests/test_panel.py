@@ -80,6 +80,22 @@ class PanelTests(unittest.TestCase):
         self.assertIn('"active_issues": 1', output.getvalue())
         self.assertIn('"sequence": 91', output.getvalue())
 
+    def test_panel_publication_preserves_history_and_verifies_remote_size(self):
+        payload={"schema":1,"entries":[]}
+        encoded,suffix=panel.encode_snapshot(payload)
+        name=self.asset_name(128,encoded,suffix)
+        items=[{"name":name,"size":len(encoded),"digest":"sha256:"+hashlib.sha256(encoded).hexdigest()}]
+        items.extend({"name":self.asset_name(i,encoded,suffix),"size":len(encoded)} for i in range(120,124))
+        with tempfile.TemporaryDirectory() as work:
+            report=Path(work)/"report.json";report.write_text("{}")
+            with patch.dict("os.environ",{"GITHUB_RUN_NUMBER":"128","GITHUB_RUN_ATTEMPT":"1","EAVERSE_EVIDENCE_URL":"run"}),patch.object(panel,"projection",return_value=payload),patch.object(panel.checkpoint,"repository",return_value="owner/repo"),patch.object(panel.checkpoint,"release",return_value={"assets":items}),patch.object(panel,"gh") as gh:
+                panel.publish("unused",report)
+                gh.assert_not_called()
+                items[0]["size"]+=1
+                with self.assertRaisesRegex(ValueError,"size mismatch"):
+                    panel.publish("unused",report)
+                gh.assert_not_called()
+
     def test_encode_rejects_oversize_decoded_or_transfer(self):
         large = {"schema": 1, "entries": ["x" * 4096]}
         with patch.object(panel_codec, "MAX_DECODED_BYTES", 512):
