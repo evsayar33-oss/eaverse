@@ -1,0 +1,34 @@
+name: Atomic equity scope partition proof (read only)
+on:
+  push:
+    branches: ['fix/atomic-equity-scope-partition-20261217']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p test_scope_partition.py -v
+      - name: Acquire independent pinned reader
+        run: |
+          set -euo pipefail
+          ROOT="$RUNNER_TEMP/qs-scope"
+          PIN=bc96b80b4176ee16f0b2f16e31e15c582c27f786
+          git init -q "$ROOT"
+          git -C "$ROOT" remote add origin https://github.com/evsayar33-oss/quant_superlab.git
+          git -C "$ROOT" fetch -q --depth=1 origin "$PIN"
+          git -C "$ROOT" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$ROOT" rev-parse HEAD)" = "$PIN"
+          echo "PYTHONPATH=$ROOT" >> "$GITHUB_ENV"
+      - name: Verify actual source and every cold dependency before partitioning a copy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -m scripts.atomic_scope_partition_proof

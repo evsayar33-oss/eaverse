@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import exit_discovery, source_incidents
+from . import exit_discovery, source_incidents, scope_partition
 from . import base_cost, base_cost_forward, native_base_cost, indicator_scheduler, coverage_forward, coverage_sources, forward_priority, paper_recovery, storage_codec
 from . import capacity_policy, cohort, combination_focus, combination_research, confluence_research, conditional_paper, coverage, cross_asset_research, lead_lag_research, data, events, foundry, history_sources, indicator_research, mechanism_research, short_history, positive_forward, model_research, paper_admission, paper_archive, qualification, reference, research, universe
 
@@ -506,6 +506,7 @@ def process_native_backlog(db,market_names,aligned_panel,aligned_markets,dates,c
  
 def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report=None, *,
         focus_seconds=combination_focus.SECONDS, focus_slots=combination_focus.MAX_SLOTS):
+    scope_partition.assert_scope(db,market_names)
     started = time.monotonic()
     now = datetime.now(UTC)
     capacity = capacity_policy.choose(db, budget, event_budget, asset_limit or 72)
@@ -1066,7 +1067,7 @@ def main():
     parser.add_argument("--daily-report", default="runtime/event-daily.jsonl")
     args = parser.parse_args()
     with connect(args.db) as db:
-        report = run(db, args.market or [market.name for market in data.MARKETS], args.budget,
+        report = run(db, args.market or scope_partition.active_markets(db,[market.name for market in data.MARKETS]), args.budget,
                      args.event_budget, args.assets_per_market, args.daily_report)
     path = Path(args.report)
     path.parent.mkdir(parents=True, exist_ok=True)

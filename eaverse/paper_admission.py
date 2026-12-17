@@ -104,6 +104,8 @@ def restore_archive(db,path,sha,expected):
             if kind not in ("technical","event") or key in seen or len(seen)>=expected:
                 raise ValueError("invalid candidate archive record")
             seen.add(key)
+            from . import scope_partition
+            if scope_partition.is_retired(db,row["asset"]):continue
             if kind!="technical" or row["version"]!=research.VERSION:
                 continue
             prior=db.execute("SELECT * FROM attempts WHERE version=? AND asset=? AND id=?",

@@ -229,6 +229,10 @@ def backfill_one(db):
                 if (kind, key) in seen or len(seen) >= expected:
                     raise ValueError("legacy archive duplicate or excess records")
                 seen.add((kind, key))
+                from . import scope_partition
+                if scope_partition.is_retired(db,row["asset"]):
+                    # The immutable retired row belongs to the source snapshot.
+                    continue
                 if kind == "technical":
                     summary = technical_summary(row)
                     table, column, marker = "attempts", "discovered", "policy"
