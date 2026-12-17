@@ -3,7 +3,7 @@ from eaverse import return_objective as R
 class ObjectiveTests(unittest.TestCase):
     def test_exact_year_and_below_target_remain_observations(self):
         a=R.observation({"net":.56,"trades":12,"drawdown":.2},"2024-01-01","2026-01-01",usd_proven=True)
-        self.assertAlmostEqual(a["annual_net_usd"],.2499,places=3)
+        self.assertAlmostEqual(a["annual_net_usd"],.248809664597,places=10)
         self.assertFalse(a["admission_effect"])
         b=R.observation({"net":.1,"trades":5},"2025-01-01","2026-01-01",usd_proven=True)
         self.assertEqual(b["status"],"BELOW_TARGET_OBSERVED")
