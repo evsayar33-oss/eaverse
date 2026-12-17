@@ -1,0 +1,24 @@
+name: FX and precious metals source contract (read only)
+on:
+  push:
+    branches: ['fix/fx-metals-scope-preflight-20261217']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p test_fx_metals_preflight.py -v
+      - run: python -m unittest discover -s tests -p test_fx_market_history.py -v
+      - name: Record actual source status (not a production readiness gate)
+        env:
+          MARKET_HISTORY_API_KEY: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && secrets.MARKET_HISTORY_API_KEY || '' }}
+        run: python -m eaverse.fx_market_history
