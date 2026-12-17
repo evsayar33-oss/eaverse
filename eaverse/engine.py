@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import exit_discovery
+from . import exit_discovery, source_incidents
 from . import base_cost, base_cost_forward, native_base_cost, indicator_scheduler, coverage_forward, coverage_sources, forward_priority, paper_recovery, storage_codec
 from . import capacity_policy, cohort, combination_focus, combination_research, confluence_research, conditional_paper, coverage, cross_asset_research, lead_lag_research, data, events, foundry, history_sources, indicator_research, mechanism_research, short_history, positive_forward, model_research, paper_admission, paper_archive, qualification, reference, research, universe
 
@@ -561,6 +561,9 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
             # Do not grow the normal scan budget. Queue old qualified ideas
             # ahead of fresh rotation, with a bounded number per market.
             active_first=[s for s in selected if s in active_symbols]
+            # Recheck one unresolved, due, still-listed data incident without
+            # growing the scan or displacing active PAPER.
+            priority=source_incidents.retry_symbols(db,market.name,symbols,active_symbols,now.date())+priority
             priority=list(dict.fromkeys(s for s in priority if s in symbols and s not in active_first))
             if priority:
                 broad=[s for s in selected if s not in active_first and s not in priority]
@@ -671,6 +674,7 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
             if failure:
                 source_failures.add(asset)
             tracked = db.execute("SELECT 1 FROM paper WHERE asset=? AND status='active'", (asset,)).fetchone()
+            open_incident = source_incidents.is_open(db,asset)
             recovery_row = paper_recovery.candidate(db,asset)
             recovery_pending = recovery_row is not None and json.loads(recovery_row["origin"]).get("source")==market.source
             paper_remaining.discard(asset)
@@ -835,7 +839,7 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
                              record["bars"],record["status"],result["snapshot_sha256"]))
                         report["assets"][asset] = {**result, "paper": paper}
                         universe.record(db, market.name, symbol, now, None)
-                        if tracked or recovery_pending or symbol in market.symbols:
+                        if tracked or recovery_pending or symbol in market.symbols or (open_incident and source_incidents.can_reset(db,asset)):
                             health(db, asset, paper_error)
                     market_reports[market.name]["screened"] += 1
                 except ValueError as exc:
@@ -854,7 +858,7 @@ def run(db, market_names, budget, event_budget=6, asset_limit=None, daily_report
                     positive_forward.note_unavailable(db,asset,failure,now)
                     if tracked:
                         db.execute("INSERT OR REPLACE INTO paper_data_issues VALUES (?,?)", (asset, failure))
-                    if tracked or symbol in market.symbols:
+                    if tracked or symbol in market.symbols or open_incident:
                         health(db, asset, failure)
                 outcome=market_reports[market.name]
                 outcome["unavailable"] += 1

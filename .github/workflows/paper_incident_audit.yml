@@ -1,7 +1,7 @@
 name: PAPER incident audit (read only)
 on:
   push:
-    branches: ['fix/paper-incident-recovery-20261201']
+    branches: ['fix/paper-incident-recovery-20261201', 'fix/source-incident-continuity-20261217']
     paths: ['.github/workflows/paper_incident_audit.yml','scripts/paper_incident_audit.py']
   workflow_dispatch:
   workflow_run:
@@ -25,8 +25,10 @@ jobs:
           python-version: '3.12'
       - if: github.event_name == 'push'
         run: python -m pip install -r requirements.txt
-      - if: github.event_name == 'push'
+      - if: github.event_name == 'push' && github.ref_name != 'fix/source-incident-continuity-20261217'
         run: python -m scripts.paper_incident_audit --probe
+      - if: github.event_name == 'push' && github.ref_name == 'fix/source-incident-continuity-20261217'
+        run: python -m scripts.paper_incident_audit --probe --asset US:AUGP
       - if: github.event_name != 'push'
         run: python -m scripts.paper_incident_audit
 
