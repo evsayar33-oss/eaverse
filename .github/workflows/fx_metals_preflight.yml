@@ -1,7 +1,8 @@
 name: FX and precious metals source contract (read only)
 on:
   push:
-    branches: ['fix/fx-metals-scope-preflight-20261217']
+    branches: [main, 'fix/fx-free-source-proof-20261217']
+    paths: ['.github/workflows/fx_metals_preflight.yml','eaverse/fx_market_history.py','eaverse/fx_reference_sources.py','tests/test_fx_reference_sources.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,5 +21,8 @@ jobs:
       - run: python -m unittest discover -s tests -p test_fx_market_history.py -v
       - name: Record actual source status (not a production readiness gate)
         env:
-          MARKET_HISTORY_API_KEY: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && secrets.MARKET_HISTORY_API_KEY || '' }}
+          MARKET_HISTORY_API_KEY: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && secrets.MARKET_HISTORY_API_KEY || '' }}
         run: python -m eaverse.fx_market_history
+      - run: python -m unittest discover -s tests -p test_fx_reference_sources.py -v
+      - name: Record independent public source diagnostics
+        run: python -m eaverse.fx_reference_sources
