@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 from . import base_cost_forward, native_base_cost, storage_codec, archive, checkpoint, combination_focus, combination_research, confluence_research, mechanism_research, short_history, positive_forward, conditional_paper, coverage, foundry, indicator_research, paper_admission, research as research_engine
+from . import source_incidents
 from .delivery import gh
 from .panel_codec import MAX_BYTES, decode_snapshot, encode_snapshot, panel_assets
 
@@ -78,6 +79,7 @@ def projection(db_path, report, run_url):
         research["role_confluence"] = confluence_research.summary(db)
         research["new_role_confluence_trials"] = report.get("new_role_confluence_trials")
         research["markets"] = report.get("markets",{})
+        research["source_incidents"] = source_incidents.snapshot(db)
         research["capacity"] = report.get("capacity",{})
         research["history_summary"] = report.get("history_summary",{})
         research["paper_admission"] = report.get("paper_admission") or paper_admission.summary(db)
