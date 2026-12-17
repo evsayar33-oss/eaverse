@@ -1,4 +1,4 @@
-import lzma,unittest
+import json,lzma,unittest
 from datetime import UTC,datetime
 from eaverse import fx_metals_preflight as F
 class FxMetalsPreflightTests(unittest.TestCase):
@@ -15,3 +15,12 @@ class FxMetalsPreflightTests(unittest.TestCase):
     def test_scope_keeps_crypto_excludes_equity(self):
         self.assertEqual(set(F.ACTIVE_TARGET),{"CRYPTO","FOREX","METALS"})
         self.assertEqual(set(F.RETIRING),{"US","BIST"})
+
+    def test_preview_remains_not_production_evidence(self):
+        payload=json.dumps({"symbol":"EURUSD","timestamp":"2026-01-02T00:00:00Z","open":1.1,"high":1.2,"low":1.0,"close":1.15,"volume":2,"is_gap":False,"gap_fill_method":0}).encode()
+        out=F.market_history_preview("EURUSD",datetime(2026,1,4,tzinfo=UTC),reader=lambda _:payload)
+        self.assertEqual(out["rows"],1)
+        self.assertFalse(out["production_ready"])
+        self.assertFalse(out["independent_upstream_proven"])
+        with self.assertRaises(ValueError):
+            F.market_history_preview("XAUUSD",datetime(2026,1,4,tzinfo=UTC),reader=lambda _:payload)
