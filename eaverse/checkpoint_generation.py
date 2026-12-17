@@ -80,7 +80,13 @@ def pack(root,generation,anchor,receipt,delta):
     root,delta=Path(root),Path(delta)
     a=FULL.fullmatch(anchor["name"])
     if not a or not 1<=generation-int(a.group(1))<=7 or not anchor["name"].endswith(".zst"):raise ValueError("delta anchor generation")
-    reader.validate(receipt,2*GIB-1)
+    # The release asset limit applies to compressed files, not raw SQLite.
+    # Preserve the existing writer's maximum indexed block count.
+    from . import checkpoint_delta as writer
+    bs=receipt.get("block_size")
+    if type(bs) is not int or bs not in writer.BLOCK_SIZES:
+        raise ValueError("delta block size")
+    reader.validate(receipt,writer.MAX_BLOCKS*bs)
     if receipt["base_archive_sha256"]!=a.group(2) or receipt["base_archive_bytes"]!=anchor["size"] or delta.stat().st_size!=receipt["delta_bytes"] or file_sha(delta)!=receipt["delta_sha256"]:raise ValueError("delta publication pins")
     manifest={"schema":SCHEMA,"generation":generation,"anchor":{"name":anchor["name"],"bytes":anchor["size"]},"receipt":receipt}
     raw=json.dumps(manifest,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
