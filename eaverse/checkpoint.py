@@ -340,6 +340,17 @@ def verify_published_checkpoint(selected, local, sha, workspace, scratch):
         readback.unlink()
 
 
+def delta_raw_budget(capacity, anchor_bytes, full_bytes, *, block_size=4096):
+    """Separate raw SQLite capacity from the compressed Release asset limit.
+
+    Four simultaneous raw copies are budgeted conservatively. The existing
+    writer index bound is unchanged; compressed files remain below 2 GiB.
+    """
+    from . import checkpoint_delta as writer
+    available = capacity["free_bytes"]-capacity["reserve_bytes"]-anchor_bytes-2*full_bytes
+    return max(0,min(writer.MAX_BLOCKS*block_size,available//4))
+
+
 def delta_candidate(full_archive,anchor,generation,temp,workspace):
     """Optional one-hop delta; exact verified full archive remains fallback.
     No delta is used when cost, measured disk or compression is unfavorable.
@@ -354,7 +365,7 @@ def delta_candidate(full_archive,anchor,generation,temp,workspace):
     if mem<2*GIB:return None
     temp=Path(temp);root=temp/"delta-work";root.mkdir()
     cap=disk_capacity(workspace)
-    limit=min(2*GIB-1,(cap["free_bytes"]-cap["reserve_bytes"]-anchor["size"]-2*full_archive.stat().st_size)//4)
+    limit=delta_raw_budget(cap,anchor["size"],full_archive.stat().st_size)
     if limit<=0:return None
     try:
         base_archive=root/"anchor.zst";download_exact(anchor,base_archive,workspace)
@@ -365,9 +376,17 @@ def delta_candidate(full_archive,anchor,generation,temp,workspace):
                 while data:=src.read(1024*1024):
                     if dst.tell()+len(data)>limit:raise OSError("delta raw capacity")
                     dst.write(data)
-        patch=root/"patch.zst";max_delta=min(limit,full_archive.stat().st_size*3//5)
+        patch=root/"patch.zst";max_delta=min(limit,RELEASE_ASSET_LIMIT-1,full_archive.stat().st_size*3//5)
         if max_delta<=0:return None
         row=writer.build(base,target,patch,max_bytes=max_delta,codec="zstd")
+        # A stronger compression level can save physical Release bytes without
+        # altering a single delta operation or creating a second remote asset.
+        from . import checkpoint_delta_codec as stream_codec
+        raw_bound=row["target_bytes"]+9*((row["target_bytes"]+4095)//4096)+8192
+        if disk_capacity(workspace)["max_archive_bytes"]>=patch.stat().st_size:
+            proof=stream_codec.recompress_smaller(patch,max_raw_bytes=raw_bound)
+            row["delta_bytes"]=patch.stat().st_size
+            print("CHECKPOINT_DELTA_RECOMPRESSION "+json.dumps(proof,sort_keys=True),flush=True)
         r={k:row[k] for k in ("block_size","base_bytes","base_sha256","target_bytes","target_sha256","delta_bytes")}
         r.update(schema=reader.SCHEMA,base_archive_bytes=anchor["size"],base_archive_sha256=file_digest(base_archive),delta_sha256=file_digest(patch))
         bundle=protocol.pack(root,generation,anchor,r,patch)

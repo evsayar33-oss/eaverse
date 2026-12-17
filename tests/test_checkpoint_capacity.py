@@ -23,6 +23,14 @@ class CapacityTests(unittest.TestCase):
             low=C.disk_capacity(Path("runtime/state.sqlite"),current_bytes=G)
         self.assertEqual(low["max_archive_bytes"],0)
 
+    def test_delta_raw_budget_separates_disk_and_asset_limits(self):
+        from eaverse import checkpoint_delta as D
+        cap={"free_bytes":20*G,"reserve_bytes":2*G}
+        self.assertEqual(C.delta_raw_budget(cap,G//4,G//4),D.MAX_BLOCKS*4096)
+        self.assertGreater(C.delta_raw_budget(cap,G//4,G//4),2*G)
+        self.assertEqual(C.delta_raw_budget({"free_bytes":10*G,"reserve_bytes":2*G},G,G),5*G//4)
+        self.assertEqual(C.delta_raw_budget({"free_bytes":G,"reserve_bytes":G},1,1),0)
+
     def test_streaming_archive_limit_is_compressed_not_raw(self):
         raw=b"A"*10000
         out=io.BytesIO()

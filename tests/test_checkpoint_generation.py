@@ -54,6 +54,22 @@ class GenerationTests(unittest.TestCase):
         with self.assertRaises(ValueError):G.select([d])
         with self.assertRaises(ValueError):G.select([a,d,d])
         self.assertNotIn(a,G.rotation([a,d,full(12,"d"),full(13,"e")]))
+    def test_raw_generation_over_release_limit_can_be_packed(self):
+        # Metadata-only boundary regression; real bytes are verified by restore.
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);patchfile=root/"delta.zst";patchfile.write_bytes(b"fixture")
+            a={"name":"state-00000000000000000010-"+"a"*64+".sqlite.zst","size":100}
+            r=dict(schema=R.SCHEMA,block_size=4096,base_bytes=2*G.GIB+4096,
+                   target_bytes=2*G.GIB+8192,base_sha256="b"*64,target_sha256="c"*64,
+                   base_archive_bytes=100,base_archive_sha256="a"*64,
+                   delta_bytes=patchfile.stat().st_size,delta_sha256=C.file_digest(patchfile))
+            bundle=G.pack(root,11,a,r,patchfile)
+            self.assertEqual(G.select([a,{"name":bundle.name,"size":bundle.stat().st_size}])["kind"],"delta")
+            with self.assertRaises(ValueError):
+                G.pack(root,12,a,{**r,"target_bytes":D.MAX_BLOCKS*4096+1},patchfile)
+            with self.assertRaises(ValueError):
+                G.pack(root,12,{**a,"size":2*G.GIB},{**r,"base_archive_bytes":2*G.GIB},patchfile)
+
     def test_exact_delta_roundtrip_and_missing_anchor_fails(self):
         if not shutil.which("zstd"):self.skipTest("zstd required")
         with tempfile.TemporaryDirectory() as d:
