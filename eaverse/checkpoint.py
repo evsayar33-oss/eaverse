@@ -379,6 +379,14 @@ def delta_candidate(full_archive,anchor,generation,temp,workspace):
         patch=root/"patch.zst";max_delta=min(limit,RELEASE_ASSET_LIMIT-1,full_archive.stat().st_size*3//5)
         if max_delta<=0:return None
         row=writer.build(base,target,patch,max_bytes=max_delta,codec="zstd")
+        # A stronger compression level can save physical Release bytes without
+        # altering a single delta operation or creating a second remote asset.
+        from . import checkpoint_delta_codec as stream_codec
+        raw_bound=row["target_bytes"]+9*((row["target_bytes"]+4095)//4096)+8192
+        if disk_capacity(workspace)["max_archive_bytes"]>=patch.stat().st_size:
+            proof=stream_codec.recompress_smaller(patch,max_raw_bytes=raw_bound)
+            row["delta_bytes"]=patch.stat().st_size
+            print("CHECKPOINT_DELTA_RECOMPRESSION "+json.dumps(proof,sort_keys=True),flush=True)
         r={k:row[k] for k in ("block_size","base_bytes","base_sha256","target_bytes","target_sha256","delta_bytes")}
         r.update(schema=reader.SCHEMA,base_archive_bytes=anchor["size"],base_archive_sha256=file_digest(base_archive),delta_sha256=file_digest(patch))
         bundle=protocol.pack(root,generation,anchor,r,patch)

@@ -3,6 +3,10 @@ from contextlib import contextmanager
 import gzip
 import resource
 import subprocess
+import hashlib
+import os
+import time
+from pathlib import Path
 
 
 @contextmanager
@@ -59,3 +63,60 @@ def reader(path, codec):
         raise
     finally:
         proc.stdout.close()
+
+
+def decoded_identity(path, max_bytes):
+    """Bounded digest of the original delta instruction stream."""
+    h=hashlib.sha256();size=0
+    with reader(path,"zstd") as src:
+        while chunk:=src.read(1024*1024):
+            size+=len(chunk)
+            if size>max_bytes:raise ValueError("delta instruction stream exceeds bound")
+            h.update(chunk)
+    return size,h.hexdigest()
+
+
+def recompress_smaller(path, *, max_raw_bytes, min_bytes=16*1024*1024, timeout=45):
+    """Try a stronger encoding of the SAME delta stream, never change semantics.
+
+    The existing valid patch remains authoritative unless the alternative is at
+    least 5% smaller and independently decodes to exactly the same stream.
+    No extra remote assets, format change or deletion.
+    """
+    path=Path(path);original=path.stat().st_size
+    result=dict(status="UNCHANGED",original_bytes=original,selected_bytes=original)
+    if original<min_bytes or original<2 or max_raw_bytes<=0:return result
+    limit=original*95//100
+    candidate=path.with_name(path.name+".recompressed")
+    if candidate.exists():return result
+    start=time.monotonic();decoder=encoder=None;created=False
+    def output_limit():
+        resource.setrlimit(resource.RLIMIT_FSIZE,(limit,limit))
+    try:
+        with candidate.open("xb") as out:
+            created=True
+            decoder=subprocess.Popen(["zstd","-q","-d","--long=27","-c",str(path)],
+                stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+            encoder=subprocess.Popen(["zstd","-q","-9","--long=27","-T2","-c"],
+                stdin=decoder.stdout,stdout=out,stderr=subprocess.DEVNULL,preexec_fn=output_limit)
+            decoder.stdout.close()
+            if encoder.wait(timeout=timeout)!=0:raise ValueError("alternative compressed output rejected")
+            if decoder.wait(timeout=max(1,timeout-(time.monotonic()-start)))!=0:
+                raise ValueError("original compressed stream rejected")
+        size=candidate.stat().st_size
+        if not 0<size<=limit:raise ValueError("alternative is not smaller")
+        if decoded_identity(path,max_raw_bytes)!=decoded_identity(candidate,max_raw_bytes):
+            raise ValueError("alternative decoded stream mismatch")
+        os.replace(candidate,path)
+        result.update(status="SELECTED",selected_bytes=size)
+    except (OSError,ValueError,subprocess.SubprocessError):
+        result["status"]="FALLBACK_ORIGINAL"
+    finally:
+        for proc in (encoder,decoder):
+            if proc is not None:
+                if proc.poll() is None:proc.kill()
+                proc.wait()
+                if proc.stdout is not None:proc.stdout.close()
+        if created:candidate.unlink(missing_ok=True)
+    result["elapsed_seconds"]=round(time.monotonic()-start,3)
+    return result
