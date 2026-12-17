@@ -34,3 +34,13 @@ class ContractTests(unittest.TestCase):
         self.assertNotIn("do-not-print",json.dumps(checks))
         self.assertNotIn("private",json.dumps(M.failure_status(ValueError("private"))))
         self.assertEqual(M.failure_status(ValueError("provider session header mismatch"))["reason"],"provider session header mismatch")
+
+    def test_optional_provider_cap_local_quota(self):
+        d={"paid_bars":0,"free_bars":250000,"free_timeframes":["1h"],"key":{"monthly_cap":None,"month_bars":249000}}
+        self.assertEqual(M.free_balance("fixture",lambda *a:(json.dumps(d).encode(),{})),1000)
+        d["key"]["monthly_cap"]=249500
+        self.assertEqual(M.free_balance("fixture",lambda *a:(json.dumps(d).encode(),{})),500)
+        d["key"]["monthly_cap"]=None;d["key"]["month_bars"]=250001
+        self.assertEqual(M.free_balance("fixture",lambda *a:(json.dumps(d).encode(),{})),0)
+        d["paid_bars"]=1
+        with self.assertRaises(ValueError):M.free_balance("fixture",lambda *a:(json.dumps(d).encode(),{}))
