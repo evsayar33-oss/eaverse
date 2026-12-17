@@ -81,15 +81,20 @@ def cost_estimate(symbol,now,fetch=request):
     if type(d.get("rows")) is not int or type(d.get("bars_charged")) is not int or not 0<d["rows"]<=1097 or not 0<d["bars_charged"]<=2000:
         raise ValueError("invalid cost estimate")
     return {"start":start,"end":end,"advertised_rows":d["rows"],"advertised_bars_charged":d["bars_charged"],"status":"CATALOG_ONLY","production_ready":False}
+LOCAL_MONTH_CAP=250000
+
 def free_balance(key,fetch=request):
+    """Provider cap is optional. Bound the observed key's monthly consumption
+    locally when absent, and never permit purchased credits or payment flows."""
     raw,_=fetch(BASE+"/query/v1/balance",key);d=json.loads(raw)
-    # Strictly free quota only; never consume purchased credits or pay a challenge.
-    if d.get("paid_bars")!=0 or type(d.get("free_bars")) is not int or d["free_bars"]<2000 or "1h" not in d.get("free_timeframes",[]):
+    if type(d.get("paid_bars")) is not int or d["paid_bars"]!=0 or type(d.get("free_bars")) is not int or d["free_bars"]<0 or "1h" not in d.get("free_timeframes",[]):
         raise ValueError("free-only balance not proven")
-    k=d.get("key") or {};cap=k.get("monthly_cap")
-    if type(cap) is not int or type(k.get("month_bars")) is not int or cap-k["month_bars"]<2000 or cap>250000:
+    k=d.get("key") or {};cap=k.get("monthly_cap");used=k.get("month_bars")
+    if "monthly_cap" not in k or type(used) is not int or used<0 or (cap is not None and (type(cap) is not int or cap<=0)):
         raise ValueError("bounded monthly key cap not proven")
-    return min(d["free_bars"],cap-k["month_bars"])
+    effective=min(LOCAL_MONTH_CAP,cap) if cap is not None else LOCAL_MONTH_CAP
+    return max(0,min(d["free_bars"],effective-used))
+
 def history(symbol,now,key,fetch=request):
     if symbol not in DIVISOR or not key:raise ValueError("symbol or key missing")
     quote=cost_estimate(symbol,now,fetch)
@@ -98,6 +103,7 @@ def history(symbol,now,key,fetch=request):
     rows=[];receipts=[];cursor=None;seen=set();charged=0
     for _ in range(MAX_PAGES):
         q={**params,**({"cursor":cursor} if cursor else {})}
+        if free_balance(key,fetch)<PAGE:raise ValueError("free balance insufficient")
         raw,h=fetch(f"{BASE}/query/v1/bars/fx/history/{symbol}/1d?"+urlencode(q),key)
         page=[json.loads(line) for line in raw.splitlines() if line.strip()]
         n=int(h["x-row-count"]);cost=int(h["x-bars-charged"])
@@ -149,7 +155,9 @@ def balance_diagnostic(key,fetch=request):
     return {"paid_zero":type(paid) is int and paid==0,"free_at_least_2000":type(free) is int and free>=2000,
             "free_hour_supported":"1h" in (d.get("free_timeframes") or []),
             "cap_configured":type(cap) is int,"cap_at_most_250000":type(cap) is int and 0<cap<=250000,
-            "cap_remaining_at_least_2000":type(cap) is int and type(used) is int and cap-used>=2000}
+            "cap_remaining_at_least_2000":type(cap) is int and type(used) is int and cap-used>=2000,
+            "provider_cap_optional_local_bound": "monthly_cap" in k and (cap is None or type(cap) is int and cap>0),
+            "effective_cap_remaining_at_least_2000":type(used) is int and used>=0 and "monthly_cap" in k and (cap is None or type(cap) is int and cap>0) and min(LOCAL_MONTH_CAP,cap if cap is not None else LOCAL_MONTH_CAP)-used>=2000}
 
 def main():
     now=datetime.now(UTC);key=os.getenv("MARKET_HISTORY_API_KEY");results={};charged=0
@@ -158,7 +166,7 @@ def main():
         try:balance=balance_diagnostic(key)
         except Exception as e:balance=failure_status(e)
     print("FX_BALANCE_DIAGNOSTIC "+json.dumps({"key_configured":bool(key),"checks":balance},sort_keys=True),flush=True)
-    ready=bool(key) and isinstance(balance,dict) and bool(balance) and all(v is True for v in balance.values())
+    ready=bool(key) and isinstance(balance,dict) and all(balance.get(k) is True for k in ("paid_zero","free_at_least_2000","free_hour_supported","provider_cap_optional_local_bound","effective_cap_remaining_at_least_2000"))
     for group in SCOPE.values():
         for symbol in group:
             item={}
@@ -171,6 +179,10 @@ def main():
             elif charged+3000>MONTHLY_RUN_LIMIT:item["history"]={"status":"RUN_QUOTA_BOUND"}
             else:
                 try:
+                    if charged:
+                        # Free-plan billed requests are intentionally serial and paced.
+                        import time
+                        time.sleep(25)
                     item["history"]=history(symbol,now,key)
                     charged+=item["history"]["bars_charged"]
                 except Exception as e:
