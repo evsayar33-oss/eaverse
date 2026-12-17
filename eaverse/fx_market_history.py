@@ -133,8 +133,32 @@ def mid_preview(symbol,now,fetch=request):
     if not dates or len(dates)!=len(set(dates)):raise ValueError("invalid mid preview times")
     return {"status":"ROLLING_MID_ONLY","rows":len(dates),"first":min(dates).isoformat(),"last":max(dates).isoformat(),
         "source_sha256":hashlib.sha256(raw).hexdigest(),"price_side":"MID","upstream_mixed":True,"production_ready":False}
+SAFE_ERRORS=["unapproved source","credential destination","provider body bound","provider redirect refused","naive timestamp","not a documented FX session open","aware clock required","instrument mismatch","duplicate or unordered session","invalid OHLC","invalid volume","no completed sessions","invalid cost estimate","free-only balance not proven","bounded monthly key cap not proven","symbol or key missing","free balance insufficient","provider receipt mismatch","provider session header mismatch","per-instrument free quota bound","cursor repeated","bounded pagination incomplete","catalog/data count changed"]
+def failure_status(exc):
+    # Only static, locally authored messages may appear in public logs.
+    from urllib.error import HTTPError
+    out={"status":"UNVERIFIED","error_type":type(exc).__name__}
+    if type(exc) is ValueError and str(exc) in SAFE_ERRORS:out["reason"]=str(exc)
+    if isinstance(exc,HTTPError):out["http_status"]=exc.code
+    return out
+
+def balance_diagnostic(key,fetch=request):
+    raw,_=fetch(BASE+"/query/v1/balance",key);d=json.loads(raw);k=d.get("key") or {}
+    # Emit booleans only, never raw provider response, key identifier or account data.
+    free=d.get("free_bars");paid=d.get("paid_bars");cap=k.get("monthly_cap");used=k.get("month_bars")
+    return {"paid_zero":type(paid) is int and paid==0,"free_at_least_2000":type(free) is int and free>=2000,
+            "free_hour_supported":"1h" in (d.get("free_timeframes") or []),
+            "cap_configured":type(cap) is int,"cap_at_most_250000":type(cap) is int and 0<cap<=250000,
+            "cap_remaining_at_least_2000":type(cap) is int and type(used) is int and cap-used>=2000}
+
 def main():
     now=datetime.now(UTC);key=os.getenv("MARKET_HISTORY_API_KEY");results={};charged=0
+    balance=None
+    if key:
+        try:balance=balance_diagnostic(key)
+        except Exception as e:balance=failure_status(e)
+    print("FX_BALANCE_DIAGNOSTIC "+json.dumps({"key_configured":bool(key),"checks":balance},sort_keys=True),flush=True)
+    ready=bool(key) and isinstance(balance,dict) and bool(balance) and all(v is True for v in balance.values())
     for group in SCOPE.values():
         for symbol in group:
             item={}
@@ -143,6 +167,7 @@ def main():
             try:item["mid_preview"]=mid_preview(symbol,now)
             except Exception as e:item["mid_preview"]={"status":"UNAVAILABLE","error_type":type(e).__name__}
             if not key:item["history"]={"status":"FREE_ACCOUNT_KEY_REQUIRED"}
+            elif not ready:item["history"]={"status":"FREE_BALANCE_OR_CAP_UNVERIFIED"}
             elif charged+3000>MONTHLY_RUN_LIMIT:item["history"]={"status":"RUN_QUOTA_BOUND"}
             else:
                 try:
@@ -150,8 +175,10 @@ def main():
                     charged+=item["history"]["bars_charged"]
                 except Exception as e:
                     # Never expose credentials, raw response, or request objects.
-                    item["history"]={"status":"UNVERIFIED","error_type":type(e).__name__}
+                    item["history"]=failure_status(e)
                     charged+=3000
+                    # Stop after the first keyed failure: no repeated uncertain billing or access retry.
+                    ready=False
             results[symbol]=item
     print("FX_SOURCE_CONTRACT "+json.dumps({"time":now.isoformat(),"results":results,"run_quota_upper_bound_used":charged,
             "production_ready":False,"scope_changed":False,"paid_purchase_allowed":False},sort_keys=True),flush=True)

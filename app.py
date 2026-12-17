@@ -389,6 +389,11 @@ def render_panel(payload):
         else:
             st.success(f"Son yayımlanan turda {research['new_trials']} teknik ve "
                        f"{research['new_event_trials']} olay denemesi kaydedildi.")
+        objective=research.get("return_objective")
+        if objective:
+            with st.expander("Yıllık net USD %25 araştırma hedefi"):
+                st.caption("Gözlenen bileşik getiri; kabul veya işlem izni değildir. 365 günden kısa testler yıllıklaştırılmaz.")
+                st.dataframe([{"Pencere":k,"Durum":s,"Kayıt":n} for k,counts in objective.get("status_counts",{}).items() for s,n in counts.items()],hide_index=True)
         admission=research.get("paper_admission")
         if admission:
             with st.expander("PAPER aday kuyruğu ve kabul nedenleri",expanded=True):

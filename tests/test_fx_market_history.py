@@ -25,3 +25,12 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(pnl(**args,quote_currency="USD"),898)
         self.assertAlmostEqual(pnl(**args,quote_currency="JPY",quote_to_usd_bid=.006,quote_to_usd_ask=.007),3.4)
         with self.assertRaises(ValueError):pnl(**args,quote_currency="JPY")
+
+    def test_sanitized_balance_failure(self):
+        d={"paid_bars":0,"free_bars":10000,"free_timeframes":["1h"],"key":{"monthly_cap":None,"month_bars":0,"secret":"do-not-print"}}
+        checks=M.balance_diagnostic("fixture",lambda *a:(json.dumps(d).encode(),{}))
+        self.assertFalse(checks["cap_configured"])
+        self.assertTrue(checks["paid_zero"])
+        self.assertNotIn("do-not-print",json.dumps(checks))
+        self.assertNotIn("private",json.dumps(M.failure_status(ValueError("private"))))
+        self.assertEqual(M.failure_status(ValueError("provider session header mismatch"))["reason"],"provider session header mismatch")

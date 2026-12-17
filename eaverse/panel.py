@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 from . import base_cost_forward, native_base_cost, storage_codec, archive, checkpoint, combination_focus, combination_research, confluence_research, mechanism_research, short_history, positive_forward, conditional_paper, coverage, foundry, indicator_research, paper_admission, research as research_engine
-from . import source_incidents
+from . import source_incidents, return_objective
 from .delivery import gh
 from .panel_codec import MAX_BYTES, decode_snapshot, encode_snapshot, panel_assets
 
@@ -122,6 +122,7 @@ def projection(db_path, report, run_url):
             longer = db.execute("SELECT result FROM extended_checks WHERE sequence=?", (row["sequence"],)).fetchone()
             entry["extended"] = json.loads(longer[0]) if longer else None
             entries.append(entry)
+        research["return_objective"]=return_objective.summarize(db,entries)
     return {
         "schema": 1, "published_at": report["time"], "run_url": run_url,
         "entries": entries, "research": research,
